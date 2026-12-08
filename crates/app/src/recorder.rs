@@ -746,7 +746,7 @@ impl Recorder {
             }
             Phase::Idle => unreachable!("only an active MCP recording has an MCP panel"),
         }
-        if settings_button(ui, gear) {
+        if settings_button(ui, gear, 30.0) {
             action = Action::Settings;
         }
 
@@ -786,7 +786,12 @@ impl Recorder {
         let mut x = bar.min.x + 12.0;
         let loading = self.live.any_loading(prefs);
         // close
-        let close = Rect::from_center_size(Pos2::new(x + 15.0, cy - 17.0), Vec2::splat(30.0));
+        let close_center = if cfg!(windows) {
+            Pos2::new(bar.right() - 12.0 - 15.0, bar.top() + 4.0 + 15.0)
+        } else {
+            Pos2::new(x + 15.0, cy - 17.0)
+        };
+        let close = Rect::from_center_size(close_center, Vec2::splat(30.0));
         {
             let resp = ui.interact(close, ui.id().with("close"), Sense::click());
             let hov = resp.hovered();
@@ -801,23 +806,31 @@ impl Recorder {
                 action = Action::Quit;
             }
         }
-        if settings_button(ui, Pos2::new(x + 15.0, cy + 17.0)) {
-            action = Action::Settings;
-        }
-        x += 30.0 + 10.0;
         let sep = |ui: &egui::Ui, x: &mut f32| {
             ui.painter().line_segment([Pos2::new(*x + 0.5, cy - 20.0), Pos2::new(*x + 0.5, cy + 20.0)], Stroke::new(1.0, LINE_2));
             *x += 1.0 + 4.0 + 10.0 - 2.0;
         };
-        sep(ui, &mut x);
+        if !cfg!(windows) {
+            if settings_button(ui, Pos2::new(x + 15.0, cy + 17.0), 30.0) {
+                action = Action::Settings;
+            }
+            x += close.width() + 10.0;
+            sep(ui, &mut x);
+        }
 
         // ---- capture group
         let cap_top = cy - 25.0;
         let group_caption = |ui: &egui::Ui, x: f32, text: &str| {
-            kit::spaced_text(ui, Pos2::new(x + 2.0, cap_top), &text.to_uppercase(), 9.5, MUTED, 1.14);
+            kit::spaced_text(ui, Pos2::new(x + 2.0, cap_top), &text.to_uppercase(), 9.5, MUTED, 1.14)
         };
-        group_caption(ui, x, "Capture");
+        let caption_width = group_caption(ui, x, "Capture");
         let seg_y = cap_top + 17.0;
+        if cfg!(windows) {
+            let gear = Pos2::new(x + 2.0 + caption_width + 8.0 + 12.0, seg_y - 13.0);
+            if settings_button(ui, gear, 24.0) {
+                action = Action::Settings;
+            }
+        }
         let modes = [(Mode::Display, "Display", "monitor"), (Mode::Window, "Window", "window"), (Mode::Area, "Area", "area"), (Mode::Camera, "Camera", "camera")];
         let widths: Vec<f32> = modes.iter().map(|(_, l, _)| 10.0 * 2.0 + 17.0 + 7.0 + kit::text_width(ui, l, 12.5) + 1.0).collect();
         let seg_w: f32 = widths.iter().sum();
@@ -917,7 +930,8 @@ impl Recorder {
 
         // ---- record
         let rec_w = 16.0 * 2.0 + 14.0 + 9.0 + kit::text_width(ui, "Record", 13.5);
-        let rec = Rect::from_min_size(Pos2::new(bar.max.x - 12.0 - rec_w, cy - 23.0), Vec2::new(rec_w, 46.0));
+        let rec_right = if cfg!(windows) { close.left() - 12.0 } else { bar.right() - 12.0 };
+        let rec = Rect::from_min_size(Pos2::new(rec_right - rec_w, cy - 23.0), Vec2::new(rec_w, 46.0));
         let resp = ui.interact(rec, ui.id().with("rec"), if loading { Sense::hover() } else { Sense::click() });
         let hov = resp.hovered() && !loading;
         let col = if hov { ACCENT_2 } else { ACCENT };
@@ -1228,8 +1242,8 @@ fn mcp_button(ui: &mut egui::Ui, rect: Rect, id: &'static str, label: &'static s
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn settings_button(ui: &mut egui::Ui, center: Pos2) -> bool {
-    let rect = Rect::from_center_size(center, Vec2::splat(30.0));
+fn settings_button(ui: &mut egui::Ui, center: Pos2, size: f32) -> bool {
+    let rect = Rect::from_center_size(center, Vec2::splat(size));
     let response = ui.interact(rect, ui.id().with("recorder-settings"), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Recording settings"));
     if response.hovered() {
@@ -1566,6 +1580,24 @@ fn format_time(secs: u64) -> String {
         format!("{} h ago", ago / 3600)
     } else {
         format!("{} days ago", ago / 86_400)
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn idle_recorder_reserves_the_top_right_corner_for_quit() {
+    let ctx = egui::Context::default();
+    let mut prefs = Prefs::default();
+    let mut recorder = Recorder::new(&ctx, &prefs);
+    for width in [BAR_W, 1000.0] {
+        let bar = Rect::from_min_size(Pos2::new(20.0, 40.0), Vec2::new(width, BAR_H));
+        ctx.run_ui(Default::default(), |ui| {
+            recorder.draw_idle(ui, bar, &mut prefs);
+            let quit = ctx.read_response(ui.id().with("close")).unwrap().rect;
+            let record = ctx.read_response(ui.id().with("rec")).unwrap().rect;
+            assert!(quit.contains(bar.right_top() + Vec2::new(-24.0, 16.0)));
+            assert!(record.right() < quit.left());
+        }).textures_delta.clear();
     }
 }
 
