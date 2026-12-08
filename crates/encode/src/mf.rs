@@ -1,8 +1,5 @@
 //! H.264 on Windows through Media Foundation (the operating system's licensed encoder and
 //! decoder). Synchronous transforms: NV12 in / Annex-B out for encoding, the reverse for decoding.
-//!
-//! NOTE: written against the `windows` crate API without a Windows machine at hand; it is
-//! type-checked and exercised by the Windows CI / first run, not by the macOS test suite.
 
 #![allow(non_snake_case)]
 
@@ -11,21 +8,35 @@ use crate::h264::{annexb_to_avcc, avcc_to_annexb, build_avcc};
 use crate::types::*;
 use crate::{Error, Result};
 use std::mem::ManuallyDrop;
-use std::sync::Once;
-use windows::core::Interface;
+use std::sync::OnceLock;
+use windows::core::HRESULT;
+use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+
+struct ComApartment(HRESULT);
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.0.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+thread_local! {
+    static COM_APARTMENT: ComApartment = ComApartment(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) });
+}
 
 fn init() -> Result<()> {
-    static ONCE: Once = Once::new();
-    let mut r = Ok(());
-    ONCE.call_once(|| unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
-            r = Err(Error::Codec(format!("Media Foundation failed to start: {e}")));
-        }
-    });
-    r
+    // A caller that already initialized an STA owns that COM apartment.
+    let status = COM_APARTMENT.with(|apartment| apartment.0);
+    if status != RPC_E_CHANGED_MODE {
+        status.ok().map_err(|e| err("initialize COM", e))?;
+    }
+    static STARTED: OnceLock<windows::core::Result<()>> = OnceLock::new();
+    STARTED.get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) })
+        .clone().map_err(|e| err("start Media Foundation", e))
 }
 
 fn err(what: &str, e: windows::core::Error) -> Error {
@@ -161,6 +172,7 @@ impl VideoEncoder for MfH264Encoder {
     }
 
     fn encode(&mut self, f: &I420, pts_us: i64) -> Result<Vec<Packet>> {
+        init()?;
         if f.width != self.cfg.width || f.height != self.cfg.height {
             return Err(Error::Config("frame size changed mid-stream".into()));
         }
@@ -182,6 +194,7 @@ impl VideoEncoder for MfH264Encoder {
     }
 
     fn flush(&mut self) -> Result<Vec<Packet>> {
+        init()?;
         let samples = unsafe {
             self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0).map_err(|e| err("flush", e))?;
             self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0).map_err(|e| err("flush", e))?;
@@ -315,6 +328,7 @@ impl MfH264Decoder {
 
     /// Feed one length-prefixed access unit; returns the picture when one is ready.
     pub fn decode(&mut self, sample: &[u8]) -> Result<Option<I420>> {
+        init()?;
         let key = sample.len() > self.length_size && {
             // an IDR slice carries the parameter sets in front of it for the decoder
             let mut i = 0;

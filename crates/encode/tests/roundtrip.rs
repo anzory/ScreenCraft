@@ -98,6 +98,64 @@ fn media_foundation_muxes_frames_in_presentation_order() {
     assert!(track.samples.windows(2).all(|pair| pair[0].pts_us < pair[1].pts_us));
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn media_foundation_records_and_decodes_on_fresh_threads() {
+    for (run, (width, height)) in [(W, H), (1920, 1080)].into_iter().enumerate() {
+        let path = std::env::temp_dir().join(format!("sc-mf-{}-{run}.mp4", std::process::id()));
+        let bytes = std::thread::spawn(move || {
+            let settings = ExportSettings {
+                container: Container::Mp4,
+                video: VideoConfig::new(VideoCodec::H264, width, height, 30),
+                audio: vec![],
+            };
+            let ex = ThreadedExporter::spawn(
+                settings,
+                Box::new(FileSink::create(&path).unwrap()),
+            )
+            .unwrap();
+            let submitted = (0..5).try_for_each(|i| {
+                let mut frame = I420::new(width, height);
+                frame.y.fill((32 + i * 8) as u8);
+                frame.u.fill(104);
+                frame.v.fill(152);
+                ex.push_video(std::sync::Arc::new(frame), i * 1_000_000 / 30)
+            });
+            let result = ex.finish();
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(result.unwrap().video_frames, 5);
+            submitted.unwrap();
+            bytes
+        })
+        .join()
+        .unwrap();
+        std::thread::spawn(move || {
+            let mp4 = Mp4File::from_source(Box::new(bytes)).unwrap();
+            let track = mp4.video().unwrap();
+            assert_eq!(&track.codec, b"avc1");
+            assert_eq!(track.samples.len(), 5);
+            let (length_size, params) = parse_avcc(&track.config).unwrap();
+            let mut decoder = H264Decoder::new(&params, length_size).unwrap();
+            let mut luma = Vec::new();
+            for sample in &track.samples {
+                let Some(picture) = decoder.decode(&mp4.read_sample(sample).unwrap()).unwrap() else {
+                    // A transform can buffer an access unit before producing a picture.
+                    continue;
+                };
+                assert_eq!((picture.width, picture.height), (width, height));
+                luma.push(picture.y[0]);
+                assert!(picture.u[0].abs_diff(104) <= 6);
+                assert!(picture.v[0].abs_diff(152) <= 6);
+            }
+            assert!(luma.len() >= 2 && luma.windows(2).all(|pair| pair[0] < pair[1]), "{luma:?}");
+            assert!(luma.iter().all(|&y| (26..=70).contains(&y)), "{luma:?}");
+        })
+        .join()
+        .unwrap();
+    }
+}
+
 #[test]
 fn av1_in_both_containers() {
     for c in [Container::Mp4, Container::WebM] {
