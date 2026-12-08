@@ -240,6 +240,14 @@ Environment variables for testing: `SCREENCRAFT_RECORDINGS_DIR` (library folder)
 `SCREENCRAFT_OPEN` (open a package at start), `SCREENCRAFT_AUTORECORD=<seconds>` (record the main
 display, report, quit).
 
+### Branches in this fork
+
+In `anzory/ScreenCraft`, `main` mirrors the `main` branch of `MarshallNickolauson/ScreenCraft`.
+Use `develop` for work on the fork, including MCP recording control and Windows fixes.
+To bring in upstream changes, fast-forward `main` to `upstream/main`, then merge `main`
+into `develop` and run the relevant tests. For an upstream pull request, start a topic
+branch from `upstream/main` for the individual fix or feature.
+
 ## License
 
 This project is licensed under the MIT License. By using this software, you agree that the authors are not liable for any issues, damages, or claims arising from its use.
