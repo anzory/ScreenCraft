@@ -8,6 +8,7 @@ use crate::{kit, theme::ACCENT_2};
 
 const HIT_HALF: f32 = 6.0;
 const BADGE_HEIGHT: f32 = 24.0;
+const BADGE_GRIP_WIDTH: f32 = 24.0;
 const BADGE_GAP: f32 = 9.0;
 const DRAG_THRESHOLD: f64 = 3.0;
 const DRAG_ID: &str = "capture-area-drag";
@@ -21,7 +22,7 @@ enum Handle {
 impl Handle {
     fn cursor(self) -> CursorIcon {
         match self {
-            Self::Move => CursorIcon::Grab,
+            Self::Move => CursorIcon::Move,
             Self::Resize(_, 0) => CursorIcon::ResizeHorizontal,
             Self::Resize(0, _) => CursorIcon::ResizeVertical,
             Self::Resize(x, y) if x == y => CursorIcon::ResizeNwSe,
@@ -216,8 +217,8 @@ struct PointerInput {
 }
 
 impl PointerInput {
-    fn update(&mut self, ui: &mut egui::Ui, bounds: Rect, handle: impl Fn(Pos2) -> Handle) {
-        let full = ui.max_rect();
+    fn update(&mut self, ui: &egui::Ui, hit: Rect, bounds: Rect, handle: impl Fn(Pos2) -> Handle) {
+        let local_origin = ui.max_rect().min;
         let viewport = ui.ctx().viewport_id();
         let active = self.active_viewport == Some(viewport);
         if active {
@@ -225,24 +226,25 @@ impl PointerInput {
                 input.viewport().close_requested() || input.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false)))
             });
         }
-        let response = ui.allocate_rect(full, Sense::click_and_drag());
+        let response = ui.interact(hit, ui.id().with("area-drag"), Sense::click_and_drag());
         let origin = ui.input(|input| input.viewport().inner_rect.map_or(bounds.min, |rect| rect.min));
-        // Each strip has a single control. A native press can arrive before
-        // egui updates its hover response after the preceding window move.
+        // A native press can arrive before egui updates its hover response
+        // after the preceding window move.
         let pressed = ui.input(|input| {
             input.events.iter().find_map(|event| match event {
-                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if full.contains(*pos) => {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. }
+                    if hit.contains(*pos) && pos.x < hit.right() => {
                     Some(*pos)
                 }
                 _ => None,
             })
         });
         if let Some(pressed) = pressed {
-            let point = origin + (pressed - full.min);
+            let point = origin + (pressed - local_origin);
             self.press = Some((handle(point), (f64::from(point.x), f64::from(point.y)), viewport));
         }
         let Some(local) = ui.input(|input| input.pointer.latest_pos()) else { return };
-        let cursor = origin + (local - full.min);
+        let cursor = origin + (local - local_origin);
         let position = (f64::from(cursor.x), f64::from(cursor.y));
         if response.hovered() || response.is_pointer_button_down_on() {
             ui.ctx().set_cursor_icon(handle(cursor).cursor());
@@ -284,25 +286,35 @@ pub(crate) fn show(ctx: &egui::Context, area: &mut CaptureRect, display: &Displa
                     painter.rect_filled(Rect::from_center_size(Pos2::new(local_x, rect.center().y), grip), 1.0, ACCENT_2);
                 }
             }
-            input.update(ui, edge.hit, |point| edge.handle(point, selection));
+            input.update(ui, rect, edge.hit, |point| edge.handle(point, selection));
         });
     }
 
     let (width_px, height_px) = super::pixels(*area, scale);
-    let label = super::text::strings().pixel_dimensions(width_px, height_px);
-    let width = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(label.clone(), kit::font(12.0), Color32::WHITE).size().x + 32.0);
+    let text = super::text::strings();
+    let label = text.pixel_dimensions(width_px, height_px);
+    let width = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(label.clone(), kit::font(12.0), Color32::WHITE).size().x + BADGE_GRIP_WIDTH + 12.0);
+    let mut edit = false;
     if let Some(badge) = badge_rect(selection, screen, width) {
         viewport(ctx, "ScreenCraft Area Size", badge, |ui, _| {
             let rect = ui.max_rect();
+            let split = (rect.left() + BADGE_GRIP_WIDTH).min(rect.right());
+            let grip = Rect::from_min_max(rect.min, Pos2::new(split, rect.bottom()));
+            let dimensions = Rect::from_min_max(Pos2::new(split, rect.top()), rect.max);
             let painter = ui.painter();
             painter.rect_filled(rect, 5.0, crate::theme::ACCENT);
-            for dx in [0.0, 3.0] {
+            for dx in [-1.5, 1.5] {
                 for dy in [-4.0, 0.0, 4.0] {
-                    painter.circle_filled(Pos2::new(rect.left() + 8.0 + dx, rect.center().y + dy), 0.9, Color32::WHITE);
+                    painter.circle_filled(grip.center() + Vec2::new(dx, dy), 0.9, Color32::WHITE);
                 }
             }
-            painter.text(rect.center() + Vec2::new(6.0, 0.0), Align2::CENTER_CENTER, &label, kit::font(12.0), Color32::WHITE);
-            input.update(ui, badge, |_| Handle::Move);
+            painter.with_clip_rect(dimensions).text(dimensions.center(), Align2::CENTER_CENTER, &label, kit::font(12.0), Color32::WHITE);
+            input.update(ui, grip, badge, |_| Handle::Move);
+            let response = ui
+                .interact(dimensions, ui.id().with("edit-area-size"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text.edit_size));
+            edit = response.clicked();
         });
     }
 
@@ -310,7 +322,6 @@ pub(crate) fn show(ctx: &egui::Context, area: &mut CaptureRect, display: &Displa
         drag = Some(Drag { area: *area, origin, display: display.id, viewport, handle, started: false });
     }
 
-    let mut edit = false;
     if let Some(current) = &mut drag {
         let desktop = desktop_pointer(scale);
         if desktop.is_none() && input.capture_lost {
@@ -322,7 +333,6 @@ pub(crate) fn show(ctx: &egui::Context, area: &mut CaptureRect, display: &Displa
                 *area = dragged(current.area, display, scale, dx * scale, dy * scale, current.handle, ratio);
             }
             if !down {
-                edit = current.handle == Handle::Move && !current.started;
                 drag = None;
             }
         }
