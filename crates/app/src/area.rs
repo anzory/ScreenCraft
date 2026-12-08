@@ -10,6 +10,9 @@ use screencraft_core::project::Rect as PRect;
 pub(crate) mod handles;
 pub(crate) mod size;
 pub(crate) mod text;
+mod work_area;
+
+use work_area::popup_work_area;
 
 pub(crate) fn pixels(area: PRect, scale: f64) -> (u32, u32) {
     ((area.width * scale).round() as u32, (area.height * scale).round() as u32)

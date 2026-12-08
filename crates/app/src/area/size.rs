@@ -3,6 +3,10 @@ use eframe::egui::{self, ViewportBuilder, ViewportId};
 use screencraft_capture::DisplayInfo;
 use screencraft_core::project::Rect;
 
+mod popup;
+
+use popup::{Field, Item, Keys, Menu};
+
 type Dimensions = (u32, u32);
 type Ratio = Option<Dimensions>;
 
@@ -22,6 +26,7 @@ pub(crate) struct SizeEditor {
     ratio: Ratio,
     focused: Option<Axis>,
     invalid: bool,
+    menu: Option<Menu>,
 }
 
 #[derive(Default)]
@@ -37,7 +42,7 @@ impl SizeEditor {
 
     pub(crate) fn new(area: Rect, scale: f64, ratio: Ratio) -> Self {
         let dimensions = pixels(area, scale);
-        Self { width: dimensions.0.to_string(), height: dimensions.1.to_string(), dimensions, ratio, focused: None, invalid: false }
+        Self { width: dimensions.0.to_string(), height: dimensions.1.to_string(), dimensions, ratio, focused: None, invalid: false, menu: None }
     }
 
     fn set(&mut self, dimensions: Dimensions, ratio: Ratio) {
@@ -87,7 +92,9 @@ impl SizeEditor {
         let max = ((display.width * display.scale).round() as u32, (display.height * display.scale).round() as u32);
         let before = (self.dimensions, self.ratio);
         let mut close = false;
-        let size = egui::vec2(296.0, 168.0);
+        let size = egui::vec2(296.0, 134.0);
+        let position =
+            egui::pos2((display.x + display.width / 2.0) as f32 - size.x / 2.0, (display.y + display.height / 2.0) as f32 - size.y / 2.0);
         let builder = ViewportBuilder::default()
             .with_title(text.title)
             .with_inner_size(size)
@@ -95,49 +102,84 @@ impl SizeEditor {
             .with_minimize_button(false)
             .with_maximize_button(false)
             .with_always_on_top()
-            .with_position(egui::pos2(
-                (display.x + display.width / 2.0) as f32 - size.x / 2.0,
-                (display.y + display.height / 2.0) as f32 - size.y / 2.0,
-            ));
+            .with_position(position);
         ctx.show_viewport_immediate(Self::viewport_id(), builder, |ui, _| {
-            let (escape, close_requested) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.viewport().close_requested()));
-            egui::CentralPanel::default().show_inside(ui, |ui| {
+            let (escape, close_requested) = ui.input(|i| (popup::pressed_once(i, egui::Key::Escape), i.viewport().close_requested()));
+            let menu_was_open = self.menu.is_some();
+            let keys = if menu_was_open { Keys::read(ui.ctx()) } else { Keys::default() };
+            egui::CentralPanel::default().show(ui, |ui| {
                 let mut selected = None;
-                let dropdown_open = egui::Popup::is_any_open(ui.ctx());
-                ui.horizontal_top(|ui| {
-                    let ratio_label = |ratio| match ratio {
-                        Some((w, h)) => format!("{w}:{h}"),
-                        None => text.free.to_owned(),
-                    };
+                let ratio_label = |ratio| match ratio {
+                    Some((w, h)) => format!("{w}:{h}"),
+                    None => text.free.to_owned(),
+                };
+                let preset = self.preset();
+                let preset_label = preset.map_or_else(|| text.custom.to_owned(), |(w, h)| text.dimensions(w, h));
+                let open_field = self.menu.as_ref().map(|menu| menu.field);
+                let (ratio, preset_response) = ui
+                    .horizontal_top(|ui| {
+                        let ratio =
+                            popup::field(ui, Field::Ratio, text.aspect_ratio, &ratio_label(self.ratio), open_field == Some(Field::Ratio));
+                        let preset = popup::field(ui, Field::Preset, text.preset, &preset_label, open_field == Some(Field::Preset));
+                        (ratio, preset)
+                    })
+                    .inner;
+                let opener = |field| match field {
+                    Field::Ratio => &ratio,
+                    Field::Preset => &preset_response,
+                };
 
-                    dropdown(ui, "capture-ratio", text.aspect_ratio, ratio_label(self.ratio), |ui| {
-                        for ratio in std::iter::once(None).chain(RATIOS.iter().copied().map(Some)) {
-                            let dimensions = match ratio {
-                                Some(value) if ratio != self.ratio => fit_ratio(self.dimensions, value, max),
-                                _ => Some(self.dimensions),
-                            };
-                            let response =
-                                ui.add_enabled(dimensions.is_some(), egui::Button::selectable(self.ratio == ratio, ratio_label(ratio)));
-                            if response.clicked() {
-                                selected = dimensions.map(|size| (size, ratio));
-                                ui.close();
-                            }
+                if close_requested || escape || keys.tab {
+                    if let Some(field) = open_field.filter(|_| escape) {
+                        opener(field).request_focus();
+                    }
+                    self.menu = None;
+                } else {
+                    let activated = [Field::Ratio, Field::Preset].into_iter().find(|&field| popup::opens(opener(field)));
+                    let over_opener = ratio.contains_pointer() || preset_response.contains_pointer();
+                    let outside_press = ui.input(|i| i.pointer.any_pressed() && !(over_opener && i.pointer.primary_down()));
+                    if let Some(field) = activated {
+                        opener(field).request_focus();
+                        self.menu = (open_field != Some(field)).then(|| Menu::new(field));
+                    } else if outside_press {
+                        self.menu = None;
+                    }
+                    if let Some(menu) = &mut self.menu {
+                        let items = match menu.field {
+                            Field::Ratio => std::iter::once(None)
+                                .chain(RATIOS.iter().copied().map(Some))
+                                .map(|ratio| {
+                                    let dimensions = match ratio {
+                                        Some(value) if ratio != self.ratio => fit_ratio(self.dimensions, value, max),
+                                        _ => Some(self.dimensions),
+                                    };
+                                    Item {
+                                        label: ratio_label(ratio),
+                                        selected: self.ratio == ratio,
+                                        value: dimensions.map(|size| (size, ratio)),
+                                    }
+                                })
+                                .collect::<Vec<_>>(),
+                            Field::Preset => PRESETS
+                                .iter()
+                                .copied()
+                                .map(|(w, h)| Item {
+                                    label: text.dimensions(w, h),
+                                    selected: preset == Some((w, h)),
+                                    value: (w <= max.0 && h <= max.1).then(|| ((w, h), Some(reduced_ratio(w, h)))),
+                                })
+                                .collect(),
+                        };
+                        let response = opener(menu.field);
+                        let opener_pressed = over_opener && ui.input(|i| i.pointer.primary_down());
+                        let (value, dismiss) = menu.show(response, &items, position, display, keys, opener_pressed);
+                        selected = value;
+                        if dismiss {
+                            self.menu = None;
+                            ui.ctx().request_repaint();
                         }
-                    });
-
-                    let preset = self.preset();
-                    let preset_label = preset.map_or_else(|| text.custom.to_owned(), |(w, h)| text.dimensions(w, h));
-                    dropdown(ui, "capture-preset", text.preset, preset_label, |ui| {
-                        for &(w, h) in PRESETS {
-                            let response = ui
-                                .add_enabled(w <= max.0 && h <= max.1, egui::Button::selectable(preset == Some((w, h)), text.dimensions(w, h)));
-                            if response.clicked() {
-                                selected = Some(((w, h), Some(reduced_ratio(w, h))));
-                                ui.close();
-                            }
-                        }
-                    });
-                });
+                    }
+                }
 
                 ui.add_space(8.0);
                 let (width, height) = ui
@@ -171,7 +213,7 @@ impl SizeEditor {
                     None
                 };
 
-                close = close_requested || (escape && !dropdown_open);
+                close = close_requested || (escape && !menu_was_open);
                 if self.invalid {
                     ui.colored_label(crate::theme::DANGER, text.invalid_size(max));
                 }
@@ -188,13 +230,6 @@ impl SizeEditor {
         });
         Edit { updated: update, close }
     }
-}
-
-fn dropdown(ui: &mut egui::Ui, id: &str, label: &str, value: String, items: impl FnOnce(&mut egui::Ui)) {
-    ui.vertical(|ui| {
-        let label = ui.label(label);
-        egui::ComboBox::from_id_salt(id).width(132.0).height(108.0).selected_text(value).show_ui(ui, items).response.labelled_by(label.id);
-    });
 }
 
 fn linked(value: u32, numerator: u32, denominator: u32) -> u64 {
