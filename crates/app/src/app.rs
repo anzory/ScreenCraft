@@ -507,6 +507,19 @@ impl App {
             return;
         }
         let reply = match request {
+            Request::ListDisplays(_) => self.rec.control_displays().map_or_else(Reply::Error, Reply::Displays),
+            Request::SetCaptureArea(area) => match self.rec.set_control_area(&area) {
+                Ok(()) => {
+                    self.area_picker = None;
+                    self.area_size = None;
+                    self.rec.area_ratio = None;
+                    crate::area::handles::reset(ctx);
+                    self.hover_window = None;
+                    ctx.request_repaint();
+                    Reply::CaptureArea(area)
+                }
+                Err(error) => Reply::Error(error),
+            },
             Request::Status => Reply::Ok(self.sessions.status(self.rec.phase, self.rec.elapsed_ms())),
             Request::Start => match self.rec.phase {
                 Phase::Idle => match self.begin_recording(ctx, true) {
