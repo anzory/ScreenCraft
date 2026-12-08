@@ -546,7 +546,9 @@ impl App {
             Action::OpenProject(dir) => self.pending_open.push(dir),
             Action::PickArea => self.pick_area(ctx),
             Action::EditAreaSize => {
-                if let (Some(area), Some(display)) = (self.rec.area, self.rec.area_display()) {
+                if self.area_size.is_some() {
+                    ctx.send_viewport_cmd_to(crate::area::size::SizeEditor::viewport_id(), ViewportCommand::Focus);
+                } else if let (Some(area), Some(display)) = (self.rec.area, self.rec.area_display()) {
                     self.area_picker = None;
                     self.area_size = Some(crate::area::size::SizeEditor::new(area, display.scale, self.rec.area_ratio));
                 }
@@ -884,18 +886,16 @@ impl App {
                 if let Some(display) = self.rec.area_display().cloned() {
                     let mut area = rect;
                     if let Some(editor) = &mut self.area_size {
-                        match editor.show(&ctx, area, &display) {
-                            crate::area::size::Edit::Apply(updated, ratio) => {
-                                area = updated;
-                                self.rec.area_ratio = ratio;
-                                self.area_size = None;
-                                ctx.request_repaint();
-                            }
-                            crate::area::size::Edit::Cancel => {
-                                self.area_size = None;
-                                ctx.request_repaint();
-                            }
-                            crate::area::size::Edit::Pending => {}
+                        let edit = editor.show(&ctx, area, &display);
+                        if let Some((updated, ratio)) = edit.updated {
+                            area = updated;
+                            self.rec.area_ratio = ratio;
+                        }
+                        if edit.close {
+                            self.area_size = None;
+                        }
+                        if edit.updated.is_some() || edit.close {
+                            ctx.request_repaint();
                         }
                     } else if crate::area::handles::show(&ctx, &mut area, &display, display.scale, self.rec.area_ratio) {
                         self.area_size = Some(crate::area::size::SizeEditor::new(area, display.scale, self.rec.area_ratio));

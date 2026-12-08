@@ -381,7 +381,7 @@ impl Recorder {
     fn area_dimensions(&self) -> Option<String> {
         if self.mode != Mode::Area { return None; }
         let (w, h) = crate::area::pixels(self.area?, self.area_display()?.scale);
-        Some(format!("{w} × {h} px"))
+        Some(crate::area::text::strings().pixel_dimensions(w, h))
     }
 
     /// Everything needed to start, from the current selections.
@@ -859,9 +859,10 @@ impl Recorder {
         if let Some(size) = self.area_dimensions() {
             let size_button = Rect::from_min_size(Pos2::new(x + 65.0, cap_top - 5.0), Vec2::new(136.0, 20.0));
             let resp = ui.interact(size_button, ui.id().with("area-size"), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Edit capture area size"));
+            let text = crate::area::text::strings();
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text.edit_size));
             ui.painter().text(size_button.left_center(), Align2::LEFT_CENTER, format!("{size}  ▾"), kit::font(12.0), ACCENT_2);
-            if resp.on_hover_text("Edit capture size and aspect ratio").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if resp.on_hover_text(text.edit_size_hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 action = Action::EditAreaSize;
             }
         }

@@ -9,6 +9,7 @@ use screencraft_core::project::Rect as PRect;
 
 pub(crate) mod handles;
 pub(crate) mod size;
+pub(crate) mod text;
 
 pub(crate) fn pixels(area: PRect, scale: f64) -> (u32, u32) {
     ((area.width * scale).round() as u32, (area.height * scale).round() as u32)
@@ -107,7 +108,7 @@ impl Picker {
                         for w in corners.windows(2) {
                             painter.extend(egui::Shape::dashed_line(&[w[0], w[1]], Stroke::new(2.0, ACCENT_2), 6.0, 4.0));
                         }
-                        let label = format!("{} × {} px", (sel.width() as f64 * scale).round(), (sel.height() as f64 * scale).round());
+                        let label = text::strings().pixel_dimensions((sel.width() as f64 * scale).round() as u32, (sel.height() as f64 * scale).round() as u32);
                         let tw = kit::text_width(ui, &label, 12.0) + 16.0;
                         let lr = Rect::from_min_size(Pos2::new(sel.min.x, (sel.min.y - 26.0).max(2.0)), Vec2::new(tw, 22.0));
                         painter.rect_filled(lr, CornerRadius::same(4), ACCENT);

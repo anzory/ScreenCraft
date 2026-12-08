@@ -288,7 +288,8 @@ pub(crate) fn show(ctx: &egui::Context, area: &mut CaptureRect, display: &Displa
         });
     }
 
-    let label = format!("{:.0} × {:.0} px", area.width * scale, area.height * scale);
+    let (width_px, height_px) = super::pixels(*area, scale);
+    let label = super::text::strings().pixel_dimensions(width_px, height_px);
     let width = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(label.clone(), kit::font(12.0), Color32::WHITE).size().x + 32.0);
     if let Some(badge) = badge_rect(selection, screen, width) {
         viewport(ctx, "ScreenCraft Area Size", badge, |ui, _| {
