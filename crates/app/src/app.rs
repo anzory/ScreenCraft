@@ -63,6 +63,7 @@ pub struct App {
     /// The window size last asked for, so the bar is only moved when something changed.
     applied: Option<(Vec2, Phase, bool)>,
     area_picker: Option<crate::area::Picker>,
+    area_size: Option<crate::area::size::SizeEditor>,
     show_permissions: bool,
     /// Highlight outline on the screen while hovering a window in the menu.
     hover_window: Option<screencraft_capture::WindowInfo>,
@@ -204,6 +205,7 @@ impl App {
             headless: false,
             applied: None,
             area_picker: None,
+            area_size: None,
             show_permissions: false,
             hover_window: None,
             compressor: None,
@@ -285,6 +287,9 @@ impl App {
             self.rec.show_error("Choose a window to record (click Window).");
             return Err("Choose a window to record in ScreenCraft");
         }
+        if self.rec.mode == Mode::Area && (self.area_size.is_some() || self.area_picker.is_some()) {
+            return Err("Finish editing the capture area in ScreenCraft");
+        }
         if self.rec.mode == Mode::Area && self.rec.area.is_none() {
             self.pick_area(ctx);
             return Err("Choose an area to record in ScreenCraft");
@@ -360,7 +365,9 @@ impl App {
     fn pick_area(&mut self, ctx: &egui::Context) {
         let displays = self.rec.displays().to_vec();
         let d = displays.iter().find(|d| Some(d.id) == self.rec.display).or(displays.first()).cloned();
-        self.area_picker = Some(crate::area::Picker::new(d, self.prefs.vertical.then_some(9.0 / 16.0)));
+        let ratio = if self.rec.area_display().is_some() { self.rec.area_ratio } else { self.prefs.vertical.then_some((9, 16)) };
+        self.area_size = None;
+        self.area_picker = Some(crate::area::Picker::new(d, ratio));
         ctx.request_repaint();
     }
 
@@ -538,6 +545,12 @@ impl App {
             }
             Action::OpenProject(dir) => self.pending_open.push(dir),
             Action::PickArea => self.pick_area(ctx),
+            Action::EditAreaSize => {
+                if let (Some(area), Some(display)) = (self.rec.area, self.rec.area_display()) {
+                    self.area_picker = None;
+                    self.area_size = Some(crate::area::size::SizeEditor::new(area, display.scale, self.rec.area_ratio));
+                }
+            }
             Action::HoverWindow(w) => self.hover_window = w,
             Action::ShowPermissions => self.show_permissions = true,
             Action::SetAgentRecordingAllowed(allowed) => self.set_agent_recording_allowed(ctx, allowed),
@@ -813,8 +826,9 @@ impl App {
         }
 
         // area picker + frame outline
-        if self.rec.mode != Mode::Area {
+        if self.rec.mode != Mode::Area || self.rec.phase != Phase::Idle || !self.editors.is_empty() {
             self.area_picker = None;
+            self.area_size = None;
         }
         if let Some(mut p) = self.area_picker.take() {
             match p.show(&ctx) {
@@ -850,11 +864,46 @@ impl App {
                     .map(|d| (PRect { x: d.x, y: d.y, width: d.width, height: d.height }, "rec"))
             }
             (Phase::Idle, Mode::Window, _, Some(w)) => Some((PRect { x: w.x, y: w.y, width: w.width, height: w.height }, "hl")),
-            (Phase::Idle, Mode::Area, Some(a), _) if self.area_picker.is_none() => Some((a, "sel")),
+            (Phase::Idle, Mode::Area, Some(a), _) if self.area_picker.is_none() && self.editors.is_empty() => Some((a, "sel")),
             _ => None,
         };
+        if self.rec.area_display().is_none() {
+            self.area_size = None;
+        }
+        if !matches!(outline, Some((_, "sel"))) || self.area_size.is_some() {
+            crate::area::handles::reset(&ctx);
+        }
         if let Some((rect, style)) = outline {
-            crate::area::draw_frame(&ctx, rect, style, self.rec.displays());
+            // Displays with different DPI settings can overlap in logical coordinates.
+            let frame_displays = match (self.rec.mode, self.rec.area_display()) {
+                (Mode::Area, Some(display)) => std::slice::from_ref(display),
+                _ => self.rec.displays(),
+            };
+            crate::area::draw_frame(&ctx, rect, style, frame_displays);
+            if style == "sel" {
+                if let Some(display) = self.rec.area_display().cloned() {
+                    let mut area = rect;
+                    if let Some(editor) = &mut self.area_size {
+                        match editor.show(&ctx, area, &display) {
+                            crate::area::size::Edit::Apply(updated, ratio) => {
+                                area = updated;
+                                self.rec.area_ratio = ratio;
+                                self.area_size = None;
+                                ctx.request_repaint();
+                            }
+                            crate::area::size::Edit::Cancel => {
+                                self.area_size = None;
+                                ctx.request_repaint();
+                            }
+                            crate::area::size::Edit::Pending => {}
+                        }
+                    } else if crate::area::handles::show(&ctx, &mut area, &display, display.scale, self.rec.area_ratio) {
+                        self.area_size = Some(crate::area::size::SizeEditor::new(area, display.scale, self.rec.area_ratio));
+                        ctx.request_repaint();
+                    }
+                    self.rec.area = Some(area);
+                }
+            }
         }
         if self.show_permissions {
             self.show_permissions = crate::permissions::show(&ctx, &mut self.rec);
