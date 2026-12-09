@@ -19,7 +19,7 @@ pub fn out_to_src(slices: &[Slice], t: f64) -> (f64, usize) {
         let len = slice_len(s);
         if t < acc + len || i == slices.len() - 1 {
             let v = s.source_start_ms + (t - acc) * s.time_scale;
-            return (v.clamp(s.source_start_ms, s.source_end_ms.max(s.source_start_ms)), i);
+            return (s.freeze_source_ms.unwrap_or(v.clamp(s.source_start_ms, s.source_end_ms.max(s.source_start_ms))), i);
         }
         acc += len;
     }
@@ -30,7 +30,7 @@ pub fn out_to_src(slices: &[Slice], t: f64) -> (f64, usize) {
 pub fn src_to_out(slices: &[Slice], t: f64) -> Option<f64> {
     let mut acc = 0.0;
     for s in slices {
-        if t >= s.source_start_ms && t <= s.source_end_ms {
+        if s.freeze_source_ms.is_none() && t >= s.source_start_ms && t <= s.source_end_ms {
             return Some(acc + (t - s.source_start_ms) / s.time_scale.max(1e-3));
         }
         acc += slice_len(s);
@@ -100,6 +100,7 @@ pub const NOTE_NAMES: [(&str, &str); 8] = [
 ];
 
 pub fn note_name(k: &str) -> &str {
+    if k == "guide" { return "Guided card"; }
     NOTE_NAMES.iter().find(|(id, _)| *id == k).map(|x| x.1).unwrap_or(k)
 }
 
@@ -124,6 +125,7 @@ pub fn new_annotation(kind: &str, id: String, start: f64, end: f64) -> Annotatio
         strength: 0.6,
         anim: "fade".into(),
         anim_ms: 250.0,
+        ..Default::default()
     };
     let set = |a: &mut Annotation, space: &str, x: f64, y: f64, w: f64, h: f64| {
         a.space = space.into();

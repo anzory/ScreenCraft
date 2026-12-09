@@ -95,6 +95,9 @@ pub struct Slice {
     pub disable_smooth_mouse: bool,
     /// A held single frame (made by "Freeze frame"); its source range is ~1 frame stretched in time.
     pub freeze: bool,
+    /// Exact source frame time for a guided hold; the source range still encodes its duration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freeze_source_ms: Option<f64>,
     /// One step of a speed ramp. The editor shows consecutive ramp pieces as one block.
     pub ramp: bool,
     /// A jump cut: the stretch stays on the timeline (greyed out) but is skipped in playback
@@ -115,6 +118,7 @@ impl Default for Slice {
             hide_cursor: false,
             disable_smooth_mouse: false,
             freeze: false,
+            freeze_source_ms: None,
             ramp: false,
             disabled: false,
             transition: None,
@@ -156,6 +160,11 @@ pub struct Annotation {
     pub x2: f64,
     pub y2: f64,
     pub text: String,
+    /// A guided card is visible only during this particular held slice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guide_slice_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guide_key: Option<String>,
     pub color: String,
     /// Background fill for text; empty for none.
     pub fill: String,
@@ -184,6 +193,8 @@ impl Default for Annotation {
             x2: 0.6,
             y2: 0.6,
             text: "Text".into(),
+            guide_slice_id: None,
+            guide_key: None,
             color: "#ffffff".into(),
             fill: "#000000aa".into(),
             font_size: 44.0,

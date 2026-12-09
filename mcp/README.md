@@ -91,3 +91,80 @@ The recording has no preset duration. After a manual Stop the same ID retrieves 
 saved paths for the lifetime of the app instance, including while a newer session is
 running. Discarded and unknown IDs return an error. When access is off or the app is
 closed, the CLI reports how to enable it.
+
+## Guided variants on Windows and macOS
+
+Open a saved recording in ScreenCraft and keep **Allow agent recording** enabled.
+`export_guided_variants` reads the saved project and media of an open editor and uses the
+normal ScreenCraft compositor. If exactly one project is open, omit `source_project`.
+Otherwise pass the absolute path of the intended open `.screencraft` folder. Choose
+**Open project folder…** in **Projects** to open a package outside the recordings folder.
+
+Example tool arguments for a recording longer than 5 seconds:
+
+```json
+{
+  "output_name": "save-guide",
+  "resolution": 720,
+  "fps": 30,
+  "variants": [
+    {
+      "locale": "en",
+      "cues": [{
+        "source_ms": 4000,
+        "resume_ms": 5000,
+        "anchor": {"x": 0.18, "y": 0.22},
+        "cards": [
+          {"text": "Open the File menu", "hold_ms": 1500},
+          {"text": "Save the project", "key": "Ctrl + S", "hold_ms": 1800}
+        ]
+      }],
+      "cover": {"cue_index": 0, "card_index": 1}
+    },
+    {
+      "locale": "ru",
+      "cues": [{
+        "source_ms": 4000,
+        "resume_ms": 5000,
+        "anchor": {"x": 0.18, "y": 0.22},
+        "cards": [
+          {"text": "Откройте меню «Файл»", "hold_ms": 1700},
+          {"text": "Сохраните проект", "key": "Ctrl + S", "hold_ms": 1800}
+        ]
+      }],
+      "cover": {"cue_index": 0, "card_index": 1}
+    }
+  ]
+}
+```
+
+Moving footage plays at 1.5×. At each `source_ms`, the recording holds on that source frame
+while the cards replace one another in order. The anchor uses fractions of the original
+recording from its upper-left corner. After the last card, playback resumes at `resume_ms`,
+which defaults to `source_ms`. Set a later resume time to skip the wait between an action
+and its result. Both times must be in the same enabled motion clip, with resume at or after
+the cue. Cues must be in increasing source order and cannot overlap a previous cue's skip.
+The cover selects one rendered video frame near the middle of the specified card. Both cover
+indices are zero-based.
+
+A successful call returns absolute paths to the output directory and to each `.screencraft`
+package, H.264 `.mp4`, and lossless `.webp` cover. It also reports frame index, dimensions,
+duration, and FPS. The output directory is created beside the source package and must be new.
+`output_name` takes 1–64 ASCII letters, digits, hyphens or underscores and starts with a letter
+or digit. The source and existing files stay intact. ScreenCraft removes its new outputs if
+the export fails, the client cancels, or permission is revoked during export.
+
+Each package has its own media and writable `project.json`. Open it through **Projects → Open
+project folder…**. Select a guided card on the **Notes** track to edit its text, key label and
+hold duration in **Annotate**. Drag the card in the preview to reposition the pointer. The
+card's timing follows its associated **Freeze** clip. Re-export using the editor's **Export**
+control after changes. In `project.json`, that association is `guideSliceId` on the `guide`
+annotation. The freeze clip stores the exact held timestamp in `freezeSourceMs`; its output
+length is `(sourceEndMs - sourceStartMs) / timeScale`.
+
+The tool accepts up to four variants, up to 32 cues per variant, and up to four cards per cue.
+A card holds for 250–30,000 milliseconds, contains up to 160 supported font characters and has
+an optional key label of up to 24 characters. Each variant can contain up to five minutes of
+holds and fifteen minutes of playback. The original recording can be up to fifteen minutes.
+Export supports a shorter side of 360–1080 pixels and 24–60 FPS, defaulting to 720 pixels and
+30 FPS. Only one guided export can run at a time.

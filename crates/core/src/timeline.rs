@@ -30,7 +30,7 @@ pub fn output_to_source(slices: &[Slice], t_out: f64) -> Option<(f64, usize)> {
     for (i, s) in slices.iter().enumerate() {
         let len = (s.source_end_ms - s.source_start_ms).max(0.0) / s.time_scale.max(1e-3);
         if t_out < acc + len || (i == slices.len() - 1 && t_out <= acc + len) {
-            return Some((s.source_start_ms + (t_out - acc) * s.time_scale, i));
+            return Some((s.freeze_source_ms.unwrap_or(s.source_start_ms + (t_out - acc) * s.time_scale), i));
         }
         acc += len;
     }
@@ -42,7 +42,7 @@ pub fn source_to_output(slices: &[Slice], t_src: f64) -> Option<f64> {
     let mut acc = 0.0;
     for s in slices {
         let len = (s.source_end_ms - s.source_start_ms).max(0.0) / s.time_scale.max(1e-3);
-        if t_src >= s.source_start_ms && t_src <= s.source_end_ms {
+        if s.freeze_source_ms.is_none() && t_src >= s.source_start_ms && t_src <= s.source_end_ms {
             return Some(acc + (t_src - s.source_start_ms) / s.time_scale.max(1e-3));
         }
         acc += len;

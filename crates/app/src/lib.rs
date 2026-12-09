@@ -6,6 +6,7 @@ pub mod compressor;
 mod control_area;
 pub mod editor;
 pub mod headless;
+mod guided_export;
 pub mod icons;
 pub mod imgdata;
 pub mod kit;

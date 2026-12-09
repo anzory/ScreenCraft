@@ -213,6 +213,7 @@ fn projects_menu(st: &mut EditorState, ctx: &egui::Context) {
     let root = crate::prefs::Prefs::load().recordings_dir;
     let list = screencraft_engine::package::list_packages(&root);
     let mut open: Option<std::path::PathBuf> = None;
+    let mut choose_project = false;
     let mut reveal_it = false;
     let mut reveal_root = false;
     let outside = {
@@ -241,6 +242,9 @@ fn projects_menu(st: &mut EditorState, ctx: &egui::Context) {
                         m.item("No projects yet");
                     }
                     m.hr();
+                    if m.item("Open project folder…") {
+                        choose_project = true;
+                    }
                     if m.item("Show this project in the file manager") {
                         reveal_it = true;
                     }
@@ -261,6 +265,10 @@ fn projects_menu(st: &mut EditorState, ctx: &egui::Context) {
     if let Some(d) = open {
         st.dialogs.projects = false;
         st.open_request = Some(d);
+    } else if choose_project {
+        st.dialogs.projects = false;
+        let parent = dir.parent().unwrap_or(&root);
+        st.open_request = rfd::FileDialog::new().set_title("Open ScreenCraft project folder").set_directory(parent).pick_folder();
     } else if reveal_it {
         st.dialogs.projects = false;
         reveal(&dir.join(&st.project.media.screen));

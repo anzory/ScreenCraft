@@ -8,7 +8,7 @@ use crate::icons;
 use crate::kit;
 use crate::theme::*;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
-use screencraft_core::project::{Slice, ZoomRegion};
+use screencraft_core::{project::{Slice, ZoomRegion}, timeline};
 use std::sync::Arc;
 
 const LABEL_W: f32 = 58.0;
@@ -331,6 +331,13 @@ fn body(st: &mut EditorState, ui: &mut egui::Ui) {
     // notes: greedy lanes so overlapping ones stack
     let mut items: Vec<(usize, [f64; 4])> = Vec::new();
     for (i, an) in scene.annotations.iter().enumerate() {
+        if let Some(id) = &an.guide_slice_id {
+            if let Some((slice, start)) = slices.iter().zip(timeline::slice_output_starts(&slices)).find(|(slice, _)| &slice.id == id) {
+                let end = start + timeline::output_duration_ms(std::slice::from_ref(slice));
+                items.push((i, [start, end, an.source_start_ms, an.source_end_ms]));
+            }
+            continue;
+        }
         for sp in ops::spans_out(&slices, an.source_start_ms, an.source_end_ms) {
             if sp[1] - sp[0] >= 1.0 {
                 items.push((i, sp));
@@ -352,7 +359,7 @@ fn body(st: &mut EditorState, ui: &mut egui::Ui) {
             "arrow" | "box" | "ellipse" | "highlight" => BLOCK_NOTE_SHAPE,
             _ => BLOCK_NOTE,
         };
-        let label = if an.kind == "text" { format!("“{}”", an.text.chars().take(28).collect::<String>()) } else { ops::note_name(&an.kind).to_string() };
+        let label = if an.kind == "text" || an.kind == "guide" { format!("“{}”", an.text.chars().take(28).collect::<String>()) } else { ops::note_name(&an.kind).to_string() };
         blocks.push(Block {
             kind: Kind::Annot,
             id: an.id.clone(),
@@ -688,6 +695,10 @@ fn body(st: &mut EditorState, ui: &mut egui::Ui) {
                     Kind::Annot => {
                         st.select(Sel::Annot(b.id.clone()));
                         st.tab = Tab::Annotate;
+                        if st.project.scene.annotations.iter().any(|a| a.id == b.id && a.guide_slice_id.is_some()) {
+                            st.seek((b.a + b.b) / 2.0);
+                            return finish(st, ui, &blocks, v_off);
+                        }
                     }
                     Kind::Music => {
                         st.select(Sel::Music(b.id.clone()));
@@ -761,10 +772,16 @@ fn body(st: &mut EditorState, ui: &mut egui::Ui) {
                                             prev.b = b0 + d;
                                         }
                                         Mode::Left => {
+                                            if s.freeze_source_ms.is_some() || s.source_end_ms - s.source_start_ms < 200.0 {
+                                                return;
+                                            }
                                             let ns = (s.source_start_ms + d * s.time_scale).clamp(0.0, s.source_end_ms - 200.0);
                                             prev.a = b0 - (s.source_end_ms - ns) / s.time_scale;
                                         }
                                         Mode::Right => {
+                                            if s.freeze_source_ms.is_some() || s.source_end_ms - s.source_start_ms < 200.0 || s.source_start_ms + 200.0 > st.project.media.duration_ms {
+                                                return;
+                                            }
                                             let ne = (s.source_end_ms + d * s.time_scale).clamp(s.source_start_ms + 200.0, st.project.media.duration_ms);
                                             prev.b = a0 + (ne - s.source_start_ms) / s.time_scale;
                                         }

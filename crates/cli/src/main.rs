@@ -9,7 +9,8 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use screencraft_control::{
-    CaptureArea, ControlCapabilities, DisplayList, ListDisplaysParams, Request,
+    CaptureArea, ControlCapabilities, DisplayList, GuidedExportParams, GuidedExportResult,
+    ListDisplaysParams, Request, GUIDED_EXPORT_TOOL,
     CONTROL_PROTOCOL_VERSION, RECORDING_TOOLS,
 };
 use serde::de::DeserializeOwned;
@@ -157,6 +158,16 @@ impl RecordingServer {
         run_request("stop_recording", Request::Stop { recording_id }, context).await
     }
 
+    /// Create editable guided variants from a saved project and render each to H.264 MP4 and a WebP cover.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn export_guided_variants(
+        &self,
+        Parameters(params): Parameters<GuidedExportParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<GuidedExportResult>, String> {
+        run_request(GUIDED_EXPORT_TOOL, Request::ExportGuidedVariants(params), context).await
+    }
+
     /// List connected displays with their IDs and physical pixel dimensions.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_displays(
@@ -223,7 +234,7 @@ impl ServerHandler for RecordingServer {
             "screencraft-cli",
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions("Control recording in the running ScreenCraft desktop app.".to_string())
+        .with_instructions("Control recording and export guided edits in the running ScreenCraft desktop app.".to_string())
     }
 
     async fn list_tools(
@@ -384,10 +395,10 @@ mod tests {
     }
 
     #[test]
-    fn defines_five_tools_with_structured_results() {
+    fn defines_tools_with_structured_results() {
         let router = RecordingServer::tool_router();
         let tools = router.list_all();
-        assert_eq!(tools.len(), 5);
+        assert_eq!(tools.len(), 6);
         for name in ["start_recording", "get_recording_status", "stop_recording"] {
             let tool = router.get(name).unwrap();
             let output = tool.output_schema.as_ref().unwrap();

@@ -7,7 +7,7 @@ use crate::theme::*;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, ViewportBuilder, ViewportId};
 
 pub const AGENT_RECORDING_LABEL: &str = "Allow agent recording";
-pub const AGENT_RECORDING_HINT: &str = "Local agents can start and stop recording via MCP with the selected screen, camera and audio inputs. Turning this off stops and saves an active agent recording.";
+pub const AGENT_RECORDING_HINT: &str = "Local agents can use the selected recording inputs and export guided versions of open projects via MCP. Turning this off stops and saves an active agent recording and cancels guided export.";
 
 fn open_pane(url: &str) {
     let _ = crate::editor::open_url(url);

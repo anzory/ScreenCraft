@@ -77,6 +77,10 @@ impl OutlinePen for Pen<'_> {
 }
 
 impl Font<'_> {
+    pub fn supports(&self, ch: char) -> bool {
+        self.font.charmap().map(ch).is_some()
+    }
+
     fn gid(&self, ch: char) -> Option<GlyphId> {
         self.font.charmap().map(ch).or_else(|| self.font.charmap().map('?'))
     }

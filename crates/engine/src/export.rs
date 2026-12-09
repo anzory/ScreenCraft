@@ -392,7 +392,33 @@ pub fn export_project(
     project: &Project,
     opts: &ExportOptions,
     out: &Path,
+    progress: impl FnMut(f32) -> bool,
+) -> Result<ExportReport, String> {
+    export_with_frame(package, project, opts, out, progress, None, &mut Vec::new())
+}
+
+/// The selected frame uses the same RGBA pixels fed to the video encoder.
+pub fn export_project_with_frame(
+    package: &Package,
+    project: &Project,
+    opts: &ExportOptions,
+    out: &Path,
+    progress: impl FnMut(f32) -> bool,
+    frame: usize,
+) -> Result<(ExportReport, Vec<u8>), String> {
+    let mut rgba = Vec::new();
+    let report = export_with_frame(package, project, opts, out, progress, Some(frame), &mut rgba)?;
+    Ok((report, rgba))
+}
+
+fn export_with_frame(
+    package: &Package,
+    project: &Project,
+    opts: &ExportOptions,
+    out: &Path,
     mut progress: impl FnMut(f32) -> bool,
+    frame: Option<usize>,
+    selected_rgba: &mut Vec<u8>,
 ) -> Result<ExportReport, String> {
     // jump cuts (disabled stretches) are left out of the file
     let effective = project.effective();
@@ -405,6 +431,9 @@ pub fn export_project(
     let track = compute_track(project, &log, fps as f64);
     if track.count == 0 {
         return Err("nothing to export: the timeline is empty".into());
+    }
+    if frame.is_some_and(|frame| frame >= track.count) {
+        return Err("the requested cover frame is outside the edited timeline".into());
     }
     let (w, h) = output_size(project, opts.resolution.max(144));
     let (w, h) = (even_down(w), even_down(h));
@@ -459,6 +488,9 @@ pub fn export_project(
                 let frames = frx.recv().map_err(|_| "decoder stopped".to_string())??;
                 upload_frames(&mut gpu, &frames);
                 let rgba = render_frame(&mut gpu, project, &track, i, (w, h), project.config.animations.motion_blur.min(1.0))?;
+                if frame == Some(i) {
+                    selected_rgba.extend_from_slice(&rgba);
+                }
                 if rtx.send((i, rgba)).is_err() {
                     break; // the converter stopped; its error is collected below
                 }
