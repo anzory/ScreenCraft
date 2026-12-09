@@ -62,3 +62,33 @@ fn records_a_synthetic_screen_into_a_package() {
     assert!(peak > 0.3 && peak < 0.7, "tone peak {peak}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn saves_the_muxer_result_after_the_frame_producer_has_closed() {
+    let dir = std::env::temp_dir().join(format!("screencraft-closed-source-{}", std::process::id()));
+    let package = Package::create_in(&dir, "test").unwrap();
+    let signal = Arc::new(AtomicBool::new(false));
+    let rec = Recording::start_with(
+        RecordOptions {
+            target: Target::Display(None),
+            fps: 30,
+            max_long_side: None,
+            system_audio: true,
+            microphone: false,
+            microphone_id: None,
+            output: package.clone(),
+            camera: None,
+            bitrate_kbps: Some(4000),
+            hardware: screencraft_encode::HwPreference::Software,
+        },
+        Box::new(Synthetic { stop: signal.clone(), thread: None }),
+    )
+    .expect("start");
+    std::thread::sleep(Duration::from_millis(300));
+    signal.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(300));
+    let finished = rec.stop().expect("a closed source still has a retrievable recording");
+    assert!(finished.frames > 0);
+    assert!(package.load_project().is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
