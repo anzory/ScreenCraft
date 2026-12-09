@@ -164,72 +164,89 @@ impl SCStreamOutputTrait for AudioHandler {
     }
 }
 
+fn resolve(req: &CaptureRequest) -> Result<(SCContentFilter, Option<CGRect>, crate::ScreenGeometry), String> {
+    let content = SCShareableContent::get().map_err(|e| format!("{e} (is Screen Recording permission granted?)"))?;
+    let displays = content.displays();
+    let windows = content.windows();
+    let me = std::process::id() as i32;
+    let own: Vec<&SCWindow> = windows
+        .iter()
+        .filter(|w| w.owning_application().map(|a| a.process_id() == me).unwrap_or(false))
+        .collect();
+
+    let (filter, bounds, source_rect, display_id): (SCContentFilter, Rect, Option<CGRect>, Option<u32>) = match &req.target {
+        Target::Camera { .. } => return Err("the camera is recorded by the camera capturer".into()),
+        Target::Window(id) => {
+            let w = windows.iter().find(|w| w.window_id() == *id).ok_or("window not found")?;
+            let f = w.frame();
+            let filter = SCContentFilter::create().with_window(w).build().map_err(|e| e.to_string())?;
+            (filter, Rect { x: f.origin.x, y: f.origin.y, width: f.size.width, height: f.size.height }, None, None)
+        }
+        Target::Display(id) | Target::Area { display: id, .. } => {
+            let display = match id {
+                Some(id) => displays.iter().find(|d| d.display_id() == *id),
+                None => displays.first(),
+            }
+            .ok_or("display not found")?;
+            let df = display.frame();
+            let filter = SCContentFilter::create()
+                .with_display(display)
+                .with_excluding_windows(&own)
+                .build()
+                .map_err(|e| e.to_string())?;
+            match &req.target {
+                Target::Camera { .. } => unreachable!(),
+                Target::Area { rect, .. } => {
+                    let local = CGRect::new(rect.x - df.origin.x, rect.y - df.origin.y, rect.width, rect.height);
+                    // The monitor layout may have changed since the area was selected.
+                    let scale = f64::from(filter.point_pixel_scale().max(1.0));
+                    if local.origin.x < -0.5 / scale || local.origin.y < -0.5 / scale
+                        || ((local.origin.x + rect.width) * scale).round() > (df.size.width * scale).round()
+                        || ((local.origin.y + rect.height) * scale).round() > (df.size.height * scale).round()
+                    {
+                        return Err("The capture area is outside this display. Select it again.".into());
+                    }
+                    (filter, *rect, Some(local), Some(display.display_id()))
+                }
+                _ => (
+                    filter,
+                    Rect { x: df.origin.x, y: df.origin.y, width: df.size.width, height: df.size.height },
+                    None,
+                    Some(display.display_id()),
+                ),
+            }
+        }
+    };
+
+    let native = filter.point_pixel_scale().max(1.0) as f64;
+    let long_pts = bounds.width.max(bounds.height).max(1.0);
+    let scale = match req.max_long_side {
+        Some(m) if m > 0 => native.min(m as f64 / long_pts),
+        _ => native,
+    };
+    let (width, height) = (even(bounds.width * scale), even(bounds.height * scale));
+    let physical_area = display_id.map(|_| {
+        let (x, y) = source_rect.as_ref().map_or((0.0, 0.0), |r| (r.origin.x, r.origin.y));
+        ((x * native).round() as u32, (y * native).round() as u32,
+            (bounds.width * native).round() as u32, (bounds.height * native).round() as u32)
+    });
+    let geometry = crate::ScreenGeometry { bounds, display_id, scale: native, output: (width, height), physical_area };
+    Ok((filter, source_rect, geometry))
+}
+
+pub fn screen_geometry(req: &CaptureRequest) -> Result<crate::ScreenGeometry, String> {
+    resolve(req).map(|(_, _, geometry)| geometry)
+}
+
 impl Capturer for PlatformCapturer {
     fn start(&mut self, req: &CaptureRequest, clock: Clock, tx: SyncSender<Event>) -> Result<StartInfo, String> {
         if self.stream.is_some() {
             return Err("already capturing".into());
         }
-        let content = SCShareableContent::get().map_err(|e| format!("{e} (is Screen Recording permission granted?)"))?;
-        let displays = content.displays();
-        let windows = content.windows();
-        let me = std::process::id() as i32;
-        let own: Vec<&SCWindow> = windows
-            .iter()
-            .filter(|w| w.owning_application().map(|a| a.process_id() == me).unwrap_or(false))
-            .collect();
-
-        let (filter, bounds, source_rect, display_id): (SCContentFilter, Rect, Option<CGRect>, Option<u32>) = match &req.target {
-            Target::Camera { .. } => return Err("the camera is recorded by the camera capturer".into()),
-            Target::Window(id) => {
-                let w = windows.iter().find(|w| w.window_id() == *id).ok_or("window not found")?;
-                let f = w.frame();
-                let filter = SCContentFilter::create().with_window(w).build().map_err(|e| e.to_string())?;
-                (filter, Rect { x: f.origin.x, y: f.origin.y, width: f.size.width, height: f.size.height }, None, None)
-            }
-            Target::Display(id) | Target::Area { display: id, .. } => {
-                let display = match id {
-                    Some(id) => displays.iter().find(|d| d.display_id() == *id),
-                    None => displays.first(),
-                }
-                .ok_or("display not found")?;
-                let df = display.frame();
-                let filter = SCContentFilter::create()
-                    .with_display(display)
-                    .with_excluding_windows(&own)
-                    .build()
-                    .map_err(|e| e.to_string())?;
-                match &req.target {
-                    Target::Camera { .. } => unreachable!(),
-                    Target::Area { rect, .. } => {
-                        let local = CGRect::new(rect.x - df.origin.x, rect.y - df.origin.y, rect.width, rect.height);
-                        // The monitor layout may have changed since the area was selected.
-                        let scale = f64::from(filter.point_pixel_scale().max(1.0));
-                        if local.origin.x < -0.5 / scale || local.origin.y < -0.5 / scale
-                            || ((local.origin.x + rect.width) * scale).round() > (df.size.width * scale).round()
-                            || ((local.origin.y + rect.height) * scale).round() > (df.size.height * scale).round()
-                        {
-                            return Err("The capture area is outside this display. Select it again.".into());
-                        }
-                        (filter, *rect, Some(local), Some(display.display_id()))
-                    }
-                    _ => (
-                        filter,
-                        Rect { x: df.origin.x, y: df.origin.y, width: df.size.width, height: df.size.height },
-                        None,
-                        Some(display.display_id()),
-                    ),
-                }
-            }
-        };
-
-        let native = filter.point_pixel_scale().max(1.0) as f64;
-        let long_pts = bounds.width.max(bounds.height).max(1.0);
-        let scale = match req.max_long_side {
-            Some(m) if m > 0 => native.min(m as f64 / long_pts),
-            _ => native,
-        };
-        let (width, height) = (even(bounds.width * scale), even(bounds.height * scale));
-
+        let (filter, source_rect, geometry) = resolve(req)?;
+        let (width, height) = geometry.output;
+        let bounds = geometry.bounds;
+        let display_id = geometry.display_id;
         let mut config = SCStreamConfiguration::new()
             .with_width(width)
             .with_height(height)

@@ -23,6 +23,8 @@ pub enum Request {
     Stop {
         recording_id: String,
     },
+    GetCaptureSetup,
+    PreviewCapture,
     ListDisplays(ListDisplaysParams),
     SetCaptureArea(CaptureArea),
 }
@@ -31,6 +33,46 @@ pub enum Request {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ListDisplaysParams {}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct LogicalBounds { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VideoSize { pub width: u32, pub height: u32 }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct CaptureSetup {
+    pub mode: String,
+    pub window_id: Option<u32>,
+    pub window_title: Option<String>,
+    pub display_id: Option<u32>,
+    /// Global logical desktop points.
+    pub logical_bounds: Option<LogicalBounds>,
+    /// Physical pixels relative to this display's top-left corner.
+    pub display_pixel_area: Option<CaptureArea>,
+    pub pixels_per_point: Option<f64>,
+    pub expected_video_pixels: Option<VideoSize>,
+    pub fps: u32,
+    pub microphone: bool,
+    pub microphone_id: Option<String>,
+    pub camera: bool,
+    pub camera_id: Option<String>,
+    pub system_audio: bool,
+    /// Why the selected source geometry is unavailable, e.g. no window has been selected.
+    pub source_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CapturePreview {
+    pub jpeg_base64: String,
+    pub width: u32,
+    pub height: u32,
+    pub source_width: u32,
+    pub source_height: u32,
+}
 
 /// A rectangle in physical pixels relative to the selected display's top-left corner.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -100,8 +142,10 @@ pub struct ControlCapabilities {
 impl ControlCapabilities {
     pub fn for_desktop() -> Self {
         let mut tools: Vec<_> = RECORDING_TOOLS.into_iter().map(String::from).collect();
+        tools.push("get_capture_setup".into());
         if cfg!(any(windows, target_os = "macos")) {
             tools.extend(CAPTURE_AREA_TOOLS.map(String::from));
+            tools.push("preview_capture".into());
         }
         Self {
             protocol_version: CONTROL_PROTOCOL_VERSION,
@@ -126,6 +170,8 @@ pub struct Snapshot {
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
     Ok(Snapshot),
+    Setup(CaptureSetup),
+    Preview(CapturePreview),
     Displays(DisplayList),
     CaptureArea(CaptureArea),
     Error(String),
@@ -206,6 +252,8 @@ type Dispatch = std::sync::Arc<dyn Fn(Command) -> io::Result<()> + Send + Sync>;
 #[serde(rename_all = "snake_case")]
 enum ClientReply<T> {
     Ok(T),
+    Setup(T),
+    Preview(T),
     Displays(T),
     CaptureArea(T),
     Error(String),
@@ -232,7 +280,7 @@ pub async fn request<T: DeserializeOwned>(request: &Request) -> io::Result<T> {
         })??;
     let data = read_frame(&mut BufReader::new(stream.take(MAX_FRAME + 1))).await?;
     match serde_json::from_slice::<ClientReply<T>>(&data)? {
-        ClientReply::Ok(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
+        ClientReply::Ok(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
             Ok(data)
         }
         ClientReply::Error(error) => Err(io::Error::other(error)),

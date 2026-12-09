@@ -68,6 +68,21 @@ fn rgb_to_bgra(f: &CamFrame, crop: (u32, u32, u32, u32), (ow, oh): (u32, u32)) -
     out
 }
 
+pub fn output_size(w: u32, h: u32, vertical: bool, max_long_side: Option<u32>) -> (u32, u32) {
+    let crop = crop_for(w, h, vertical);
+    // output size: the cropped picture, capped on its long side
+    let (mut ow, mut oh) = (crop.2 as f64, crop.3 as f64);
+    if let Some(m) = max_long_side.filter(|m| *m > 0) {
+        let long = ow.max(oh);
+        if long > m as f64 {
+            let k = m as f64 / long;
+            ow *= k;
+            oh *= k;
+        }
+    }
+    (even(ow), even(oh))
+}
+
 impl Capturer for CameraCapturer {
     fn start(&mut self, req: &CaptureRequest, clock: Clock, tx: SyncSender<Event>) -> Result<StartInfo, String> {
         let Target::Camera { vertical } = req.target else {
@@ -81,18 +96,7 @@ impl Capturer for CameraCapturer {
             Some(f) => f,
             None => rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "the camera is not delivering pictures (is it on?)".to_string())?,
         };
-        let crop = crop_for(first.width, first.height, vertical);
-        // output size: the cropped picture, capped on its long side
-        let (mut ow, mut oh) = (crop.2 as f64, crop.3 as f64);
-        if let Some(m) = req.max_long_side.filter(|m| *m > 0) {
-            let long = ow.max(oh);
-            if long > m as f64 {
-                let k = m as f64 / long;
-                ow *= k;
-                oh *= k;
-            }
-        }
-        let (ow, oh) = (even(ow), even(oh));
+        let (ow, oh) = output_size(first.width, first.height, vertical, req.max_long_side);
         let stop = self.stop.clone();
         stop.store(false, Ordering::SeqCst);
         let first_for_thread = first.clone();

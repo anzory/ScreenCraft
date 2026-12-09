@@ -25,6 +25,8 @@ pub struct App {
     control: Option<Listener>,
     sessions: Sessions,
     stop_on_start: bool,
+    preview_job: Option<std::thread::JoinHandle<()>>,
+    preview_consent: std::sync::Arc<()>,
     show_settings: bool,
     control_error: Option<String>,
     last_consent_check: Instant,
@@ -170,6 +172,8 @@ impl App {
             control: None,
             sessions: Sessions::default(),
             stop_on_start: false,
+            preview_job: None,
+            preview_consent: Default::default(),
             show_settings: false,
             control_error: None,
             last_consent_check: Instant::now(),
@@ -248,6 +252,9 @@ impl App {
     fn begin_recording(&mut self, ctx: &egui::Context, from_mcp: bool) -> Result<(), &'static str> {
         if self.rec.phase != Phase::Idle {
             return Err("The recorder is busy");
+        }
+        if self.preview_job.as_ref().is_some_and(|job| !job.is_finished()) {
+            return Err("Wait for the capture preview to finish");
         }
         // a talking-head video never looks at the screen
         if self.rec.mode != Mode::Camera && !self.rec.permissions.screen {
@@ -463,6 +470,7 @@ impl App {
     }
 
     fn revoke_control(&mut self, ctx: &egui::Context) {
+        self.preview_consent = Default::default();
         self.control = None;
         if self.rec.mcp_indicator() {
             self.finish_recording(ctx, false);
@@ -480,6 +488,30 @@ impl App {
             return;
         }
         let reply = match request {
+            Request::GetCaptureSetup => Reply::Setup(self.rec.capture_setup(&self.prefs)),
+            Request::PreviewCapture => {
+                if !cfg!(any(windows, target_os = "macos")) {
+                    Reply::Error("The desktop portal selects the source at recording time".into())
+                } else if self.rec.phase != Phase::Idle || self.preview_job.as_ref().is_some_and(|job| !job.is_finished()) {
+                    Reply::Error("Preview requires an idle recorder".into())
+                } else {
+                    match self.rec.preview_request(&self.prefs) {
+                        Err(e) => Reply::Error(e),
+                        Ok(req) => {
+                            let consent = std::sync::Arc::downgrade(&self.preview_consent);
+                            let hub = self.rec.live.camera_source();
+                            self.preview_job = Some(std::thread::spawn(move || {
+                                if send.is_closed() || consent.upgrade().is_none() { return; }
+                                let result = crate::control_preview::capture(req, hub);
+                                if consent.upgrade().is_some() && Prefs::mcp_allowed() {
+                                    let _ = send.send(result.map_or_else(Reply::Error, Reply::Preview));
+                                }
+                            }));
+                            return;
+                        }
+                    }
+                }
+            }
             Request::ListDisplays(_) => self.rec.control_displays().map_or_else(Reply::Error, Reply::Displays),
             Request::SetCaptureArea(area) => match self.rec.set_control_area(&area) {
                 Ok(()) => {

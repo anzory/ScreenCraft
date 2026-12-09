@@ -157,6 +157,23 @@ impl RecordingServer {
         run_request("stop_recording", Request::Stop { recording_id }, context).await
     }
 
+    /// Inspect the selected picture, logical and physical bounds, output size and input settings.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_capture_setup(&self, context: RequestContext<RoleServer>) -> Result<Json<screencraft_control::CaptureSetup>, String> {
+        run_request("get_capture_setup", Request::GetCaptureSetup, context).await
+    }
+
+    /// Take one JPEG preview of the selected picture while idle. No audio or recording project is created.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn preview_capture(&self, context: RequestContext<RoleServer>) -> Result<rmcp::model::CallToolResult, String> {
+        use rmcp::model::{CallToolResult, ContentBlock};
+        let Json(p): Json<screencraft_control::CapturePreview> = run_request("preview_capture", Request::PreviewCapture, context).await?;
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(format!("Source {} × {} pixels. Preview {} × {} pixels.", p.source_width, p.source_height, p.width, p.height)),
+            ContentBlock::image(p.jpeg_base64, "image/jpeg"),
+        ]))
+    }
+
     /// List connected displays with their IDs and physical pixel dimensions.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn list_displays(
@@ -384,10 +401,10 @@ mod tests {
     }
 
     #[test]
-    fn defines_five_tools_with_structured_results() {
+    fn recording_tools_have_structured_results() {
         let router = RecordingServer::tool_router();
-        let tools = router.list_all();
-        assert_eq!(tools.len(), 5);
+        assert!(router.get("get_capture_setup").unwrap().output_schema.is_some());
+        assert_eq!(router.get("preview_capture").unwrap().annotations.as_ref().unwrap().read_only_hint, Some(true));
         for name in ["start_recording", "get_recording_status", "stop_recording"] {
             let tool = router.get(name).unwrap();
             let output = tool.output_schema.as_ref().unwrap();

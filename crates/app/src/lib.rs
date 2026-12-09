@@ -4,6 +4,7 @@ pub mod app;
 pub mod area;
 pub mod compressor;
 mod control_area;
+mod control_preview;
 pub mod editor;
 pub mod headless;
 pub mod icons;

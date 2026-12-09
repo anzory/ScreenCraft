@@ -125,6 +125,26 @@ pub struct StartInfo {
     pub provides_system_audio: bool,
 }
 
+/// Resolved screen geometry, before opening a frame or audio stream.
+pub struct ScreenGeometry {
+    pub bounds: Rect,
+    pub display_id: Option<u32>,
+    pub scale: f64,
+    pub output: (u32, u32),
+    /// Physical pixels relative to the selected display, when it has a single display origin.
+    pub physical_area: Option<(u32, u32, u32, u32)>,
+}
+
+pub fn screen_geometry(req: &CaptureRequest) -> Result<ScreenGeometry, String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    return platform::screen_geometry(req);
+    #[cfg(target_os = "linux")]
+    {
+        let _ = req;
+        Err("The desktop portal selects the source when recording starts".into())
+    }
+}
+
 pub trait Capturer: Send {
     fn start(&mut self, req: &CaptureRequest, clock: Clock, tx: SyncSender<Event>) -> Result<StartInfo, String>;
     fn stop(&mut self);
