@@ -22,7 +22,7 @@ use screencraft_encode::{
     AudioConfig, Container, Effort, ExportSettings, FileSink, HwPreference, ThreadedExporter, VideoCodec, VideoConfig, I420,
 };
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -108,6 +108,7 @@ pub struct Recording {
     clock: Clock,
     info: StartInfo,
     pub stats: Arc<LiveStats>,
+    stop_time: Arc<OnceLock<u64>>,
     started_unix_ms: f64,
     opts: RecordOptions,
     first_frame: Arc<Mutex<Option<u64>>>,
@@ -269,14 +270,16 @@ impl Recording {
 
         let stats = Arc::new(LiveStats::default());
         let first_frame = Arc::new(Mutex::new(None));
+        let stop_time = Arc::new(OnceLock::new());
         let (ctl_tx, ctl_rx) = unbounded::<Ctl>();
         let worker = {
             let (stats, first) = (stats.clone(), first_frame.clone());
+            let stop_time = stop_time.clone();
             let fps = opts.fps;
             let (cw, ch) = (info.width, info.height);
             std::thread::Builder::new()
                 .name("screencraft-record".into())
-                .spawn(move || worker_loop(cap_rx, audio_rx, ctl_rx, exporter, tracks, fps, (cw, ch), stats, first))
+                .spawn(move || worker_loop(cap_rx, audio_rx, ctl_rx, exporter, tracks, fps, (cw, ch), stats, first, stop_time))
                 .map_err(|e| e.to_string())?
         };
 
@@ -302,6 +305,7 @@ impl Recording {
             started_unix_ms: unix_ms(),
             opts,
             first_frame,
+            stop_time,
             encoder_name,
         };
 
@@ -354,12 +358,15 @@ impl Recording {
 
     /// Stop, flush everything to disk and write the project.
     pub fn stop(mut self) -> Result<Finished, String> {
+        // Stopping the capture backend may close its frame channel before the Stop command.
+        let end_ns = self.clock.now_ns();
+        let _ = self.stop_time.set(end_ns);
         self.capturer.stop();
         if let Some(a) = self.audio.take() {
             a.stop();
         }
-        let end_ns = self.clock.now_ns();
-        self.ctl.send(Ctl::Stop { end_ns }).map_err(|_| "recorder stopped unexpectedly".to_string())?;
+        // A worker that already finished still owns the authoritative muxer result.
+        let _ = self.ctl.send(Ctl::Stop { end_ns });
         let result = self
             .worker
             .take()
@@ -435,6 +442,7 @@ fn worker_loop(
     size: (u32, u32),
     stats: Arc<LiveStats>,
     first_frame: Arc<Mutex<Option<u64>>>,
+    stop_time: Arc<OnceLock<u64>>,
 ) -> Result<WorkerResult, String> {
     let threads = default_threads();
     let mut cfr: Cfr<Arc<I420>> = Cfr::new(fps);
@@ -505,7 +513,8 @@ fn worker_loop(
                     Some(o) => feed(&mut aligners, b, o)?,
                     None => held_audio.push(b),
                 },
-                Ok(Event::Ended(_)) | Err(_) => { if end_ns.is_none() { end_ns = Some(u64::MAX); } break; }
+                Ok(Event::Ended(Some(error))) => return Err(error),
+                Ok(Event::Ended(None)) | Err(_) => break,
             },
             recv(audio_rx) -> b => if let Ok(b) = b {
                 match origin {
@@ -549,7 +558,7 @@ fn worker_loop(
     let Some(origin_ns) = origin else {
         return Err("no frames were captured".into());
     };
-    let end = end_ns.filter(|&e| e != u64::MAX).unwrap_or(origin_ns + (frames_sent * 1_000_000_000 / fps as u64));
+    let end = end_ns.or_else(|| stop_time.get().copied()).unwrap_or(origin_ns + (frames_sent * 1_000_000_000 / fps as u64));
     for (slot, frame) in cfr.finish(end) {
         let pts = cfr.slot_pts_us(slot);
         exporter.push_video(frame, pts).map_err(|e| e.to_string())?;
