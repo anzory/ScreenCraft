@@ -51,6 +51,8 @@ the available tools change, including when you open or restart ScreenCraft.
 
 | Tool | Result |
 | --- | --- |
+| `get_capture_setup()` | Reads the selected mode and inputs, global logical bounds, display-relative physical pixels, scale and expected output dimensions. Unresolved geometry includes a `source_error`. |
+| `preview_capture()` | Returns a JPEG image of the idle recorder’s selected picture, with native and preview dimensions. Windows and macOS. |
 | `list_displays()` | Lists available displays with `display_id`, `name`, `width`, `height` in physical pixels, and `is_primary`. |
 | `set_capture_area(display_id, x, y, width, height)` | Selects Area mode while idle and returns the selected rectangle. The recorder previews it before capture. |
 | `start_recording()` | Waits for the countdown and first captured frame, then returns `recording_id`. Repeated starts share the active session. |
@@ -68,7 +70,9 @@ The entire rectangle must fit on one display and be at least 2 × 2 pixels.
 An invalid request keeps the current selection. The rectangle selects source
 pixels; the recorder's output resolution limit and the encoder's even dimensions
 still apply to the saved video. On Linux, select the source in the desktop portal
-when recording starts. The CLI lists the three recording tools there.
+when recording starts. Capture setup can report input selections before the portal chooses the picture.
+
+The preview uses the same capture backend, selected source and output size limit as recording. The longest side of the returned image is at most 800 pixels. It opens no audio streams and saves no package. The returned picture can contain the visible contents of the selected window or area.
 
 When an agent starts a recording, the ScreenCraft recorder bar expands for the
 three-second countdown without requesting keyboard focus. It says that an agent

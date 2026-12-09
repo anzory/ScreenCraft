@@ -171,55 +171,71 @@ impl Duplication {
     }
 }
 
+fn resolve(req: &CaptureRequest) -> Result<(Display, crate::ScreenGeometry), String> {
+    // Resolve the display and the capture rectangle in that display's physical pixels.
+    let (display, phys_crop): (Display, (i32, i32, i32, i32)) = match &req.target {
+        Target::Camera { .. } => return Err("the camera is recorded by the camera capturer".into()),
+        Target::Display(id) => {
+            let d = monitors::display(*id).ok_or("display not found")?;
+            let p = d.phys;
+            (d, (0, 0, p.2, p.3))
+        }
+        Target::Area { display, rect } => {
+            let d = monitors::display(*display).ok_or("display not found")?;
+            let (px, py) = d.to_physical(rect.x, rect.y);
+            let (pw, ph) = (rect.width * d.scale, rect.height * d.scale);
+            let (x, y) = ((px - f64::from(d.phys.0)).round(), (py - f64::from(d.phys.1)).round());
+            let (w, h) = (pw.round(), ph.round());
+            if !(x >= 0.0 && y >= 0.0 && w >= 2.0 && h >= 2.0 && x + w <= f64::from(d.phys.2) && y + h <= f64::from(d.phys.3)) {
+                return Err("The capture area is outside this display. Select it again.".into());
+            }
+            (d, (x as i32, y as i32, w as i32, h as i32))
+        }
+        Target::Window(id) => {
+            let hwnd = windows::Win32::Foundation::HWND(*id as usize as *mut core::ffi::c_void);
+            let d = monitors::display_of_window(hwnd).ok_or("window not found")?;
+            let f = monitors::window_frame(hwnd).ok_or("window not found")?;
+            (d, (f.0 - d.phys.0, f.1 - d.phys.1, f.2, f.3))
+        }
+    };
+    // Clamp to the output.
+    let (ox, oy) = (phys_crop.0.max(0), phys_crop.1.max(0));
+    let cw = phys_crop.0.saturating_add(phys_crop.2).min(display.phys.2) - ox;
+    let ch = phys_crop.1.saturating_add(phys_crop.3).min(display.phys.3) - oy;
+    if cw < 2 || ch < 2 {
+        return Err("The selected source has no visible capture area on this display".into());
+    }
+    // An area can contain an odd number of pixels. Only the encoder needs even dimensions.
+    let (cw, ch) = if matches!(req.target, Target::Area { .. }) { (cw as u32, ch as u32) } else { ((cw & !1) as u32, (ch & !1) as u32) };
+    let scale = match req.max_long_side {
+        Some(m) if m > 0 => (m as f64 / cw.max(ch) as f64).min(1.0),
+        _ => 1.0,
+    };
+    let (out_w, out_h) = (even(cw as f64 * scale), even(ch as f64 * scale));
+    let (lx, ly) = display.to_logical((display.phys.0 + ox) as f64, (display.phys.1 + oy) as f64);
+    let bounds = Rect { x: lx, y: ly, width: cw as f64 / display.scale, height: ch as f64 / display.scale };
+    Ok((display, crate::ScreenGeometry {
+        bounds, display_id: Some(display.id), scale: display.scale, output: (out_w, out_h),
+        physical_area: Some((ox as u32, oy as u32, cw, ch)),
+    }))
+}
+
+pub fn screen_geometry(req: &CaptureRequest) -> Result<crate::ScreenGeometry, String> {
+    resolve(req).map(|(_, geometry)| geometry)
+}
+
 impl Capturer for PlatformCapturer {
     fn start(&mut self, req: &CaptureRequest, clock: Clock, tx: SyncSender<Event>) -> Result<StartInfo, String> {
         if self.thread.is_some() {
             return Err("already capturing".into());
         }
-        // Resolve the display and the capture rectangle in that display's physical pixels.
-        let (display, phys_crop): (Display, (i32, i32, i32, i32)) = match &req.target {
-            Target::Camera { .. } => return Err("the camera is recorded by the camera capturer".into()),
-            Target::Display(id) => {
-                let d = monitors::display(*id).ok_or("display not found")?;
-                let p = d.phys;
-                (d, (0, 0, p.2, p.3))
-            }
-            Target::Area { display, rect } => {
-                let d = monitors::display(*display).ok_or("display not found")?;
-                let (px, py) = d.to_physical(rect.x, rect.y);
-                let (pw, ph) = (rect.width * d.scale, rect.height * d.scale);
-                let (x, y) = ((px - f64::from(d.phys.0)).round(), (py - f64::from(d.phys.1)).round());
-                let (w, h) = (pw.round(), ph.round());
-                if !(x >= 0.0 && y >= 0.0 && w >= 2.0 && h >= 2.0 && x + w <= f64::from(d.phys.2) && y + h <= f64::from(d.phys.3)) {
-                    return Err("The capture area is outside this display. Select it again.".into());
-                }
-                (d, (x as i32, y as i32, w as i32, h as i32))
-            }
-            Target::Window(id) => {
-                let hwnd = windows::Win32::Foundation::HWND(*id as usize as *mut core::ffi::c_void);
-                let d = monitors::display_of_window(hwnd).ok_or("window not found")?;
-                let f = monitors::window_frame(hwnd).ok_or("window not found")?;
-                (d, (f.0 - d.phys.0, f.1 - d.phys.1, f.2, f.3))
-            }
-        };
-        // Clamp to the output.
-        let (ox, oy) = (phys_crop.0.max(0), phys_crop.1.max(0));
-        let cw = (phys_crop.2.min(display.phys.2 - ox)).max(2);
-        let ch = (phys_crop.3.min(display.phys.3 - oy)).max(2);
-        // An area can contain an odd number of pixels. Only the encoder needs even dimensions.
-        let (cw, ch) = if matches!(req.target, Target::Area { .. }) { (cw as u32, ch as u32) } else { ((cw & !1) as u32, (ch & !1) as u32) };
-        let scale = match req.max_long_side {
-            Some(m) if m > 0 => (m as f64 / cw.max(ch) as f64).min(1.0),
-            _ => 1.0,
-        };
-        let (out_w, out_h) = (even(cw as f64 * scale), even(ch as f64 * scale));
-        let (lx, ly) = display.to_logical((display.phys.0 + ox) as f64, (display.phys.1 + oy) as f64);
-        let bounds = Rect { x: lx, y: ly, width: cw as f64 / display.scale, height: ch as f64 / display.scale };
-
+        let (display, geometry) = resolve(req)?;
+        let bounds = geometry.bounds;
+        let (out_w, out_h) = geometry.output;
+        let crop = geometry.physical_area.expect("resolved Windows display crop");
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = channel::<Result<(), String>>();
         let (stop2, fps) = (stop.clone(), req.fps.clamp(10, 120));
-        let crop = (ox as u32, oy as u32, cw, ch);
         let thread = std::thread::Builder::new()
             .name("screencraft-dxgi".into())
             .spawn(move || {

@@ -54,7 +54,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Mode::Display => "display",
             Mode::Window => "window",
@@ -375,12 +375,10 @@ impl Recorder {
         self.displays().iter().find(|d| Some(d.id) == self.display && d.width > 0.0 && d.height > 0.0)
     }
 
-    /// Everything needed to start, from the current selections.
-    pub fn build_options(&self, prefs: &Prefs) -> Result<RecordOptions, String> {
-        let stamp = timestamp();
+    pub(crate) fn capture_target(&self, prefs: &Prefs) -> Result<Target, String> {
         let displays = self.displays();
         let display_id = self.display.or_else(|| displays.iter().find(|d| d.is_main).map(|d| d.id)).or_else(|| displays.first().map(|d| d.id));
-        let target = match self.mode {
+        Ok(match self.mode {
             Mode::Display => Target::Display(display_id),
             Mode::Window => Target::Window(self.window.ok_or("choose a window to record")?),
             Mode::Area => Target::Area { display: display_id, rect: self.area.ok_or("draw the area to record")? },
@@ -390,7 +388,13 @@ impl Recorder {
                 }
                 Target::Camera { vertical: prefs.vertical }
             }
-        };
+        })
+    }
+
+    /// Everything needed to start, from the current selections.
+    pub fn build_options(&self, prefs: &Prefs) -> Result<RecordOptions, String> {
+        let stamp = timestamp();
+        let target = self.capture_target(prefs)?;
         let package = Package::create_in(&prefs.recordings_dir, &stamp).map_err(|e| format!("cannot create the recording folder: {e}"))?;
         Ok(RecordOptions {
             target,
