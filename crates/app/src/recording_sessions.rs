@@ -37,6 +37,16 @@ impl Sessions {
         }
     }
 
+    pub fn validate_marker(&self, phase: Phase, id: &str, label: &str) -> Result<(), String> {
+        if !matches!(phase, Phase::Recording | Phase::Confirm) || self.current.as_deref() != Some(id) {
+            return Err("A marker requires the ID of the active recording".into());
+        }
+        if label.trim().is_empty() || label.chars().count() > 256 {
+            return Err("Marker label must contain 1 to 256 characters".into());
+        }
+        Ok(())
+    }
+
     pub fn wait_for_start(&mut self, send: Responder) {
         self.start_waiters.push(send);
     }
@@ -104,6 +114,22 @@ mod tests {
     use screencraft_core::project::{Media, Project};
     use screencraft_engine::Package;
     use tokio::sync::oneshot;
+
+    #[test]
+    fn markers_belong_only_to_the_live_session() {
+        let mut s = Sessions::default();
+        assert!(s.validate_marker(Phase::Idle, "", "Menu").is_err());
+        s.started(0.0);
+        let id = s.current.clone().unwrap();
+        assert!(s.validate_marker(Phase::Recording, &id, "Menu").is_ok());
+        assert!(s.validate_marker(Phase::Confirm, &id, "Menu").is_ok());
+        assert!(s.validate_marker(Phase::Recording, &id, " ").is_err());
+        assert!(s.validate_marker(Phase::Recording, &id, &"x".repeat(257)).is_err());
+        assert!(s.validate_marker(Phase::Finishing, &id, "Menu").is_err());
+        s.stopped(&Err("discard".into()), true);
+        s.started(0.0);
+        assert!(s.validate_marker(Phase::Recording, &id, "Menu").is_err());
+    }
 
     #[test]
     fn manual_stop_remains_addressable_while_the_next_session_records() {

@@ -140,6 +140,16 @@ impl RecordingServer {
         }
     }
 
+    /// Mark an event on the active source-video timeline. Each call creates a marker in the saved project.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn add_marker(
+        &self,
+        Parameters(params): Parameters<screencraft_control::MarkerParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<screencraft_control::MarkerResult>, String> {
+        run_request("add_marker", Request::AddMarker(params), context).await
+    }
+
     /// Stop this session or retrieve its saved result. Returns the project directory and screen.mp4 paths.
     #[tool(annotations(
         destructive_hint = true,
@@ -405,6 +415,7 @@ mod tests {
         let router = RecordingServer::tool_router();
         assert!(router.get("get_capture_setup").unwrap().output_schema.is_some());
         assert_eq!(router.get("preview_capture").unwrap().annotations.as_ref().unwrap().read_only_hint, Some(true));
+        assert!(router.get("add_marker").unwrap().output_schema.as_ref().unwrap()["properties"].get("timestamp_ms").is_some());
         for name in ["start_recording", "get_recording_status", "stop_recording"] {
             let tool = router.get(name).unwrap();
             let output = tool.output_schema.as_ref().unwrap();

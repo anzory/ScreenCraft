@@ -66,6 +66,7 @@ impl Mode {
 
 enum Cmd {
     Start(RecordOptions),
+    Marker(screencraft_control::MarkerParams, screencraft_control::Responder),
     Stop,
 }
 
@@ -102,6 +103,17 @@ impl Controller {
                                 let _ = evt_tx.send(Evt::StartFailed(e));
                             }
                         },
+                        Cmd::Marker(params, send) => {
+                            use screencraft_control::{MarkerResult, Reply};
+                            if !send.is_closed() {
+                                let result = current.as_mut().ok_or_else(|| "No recording in progress".to_owned())
+                                    .and_then(|rec| rec.add_marker(params.label.clone()));
+                                let _ = send.send(match result {
+                                    Ok(timestamp_ms) => Reply::Marker(MarkerResult { recording_id: params.recording_id, label: params.label, timestamp_ms }),
+                                    Err(e) => Reply::Error(e),
+                                });
+                            }
+                        }
                         Cmd::Stop => {
                             if let Some(rec) = current.take() {
                                 let _ = evt_tx.send(Evt::Stopped(rec.stop()));
@@ -117,6 +129,10 @@ impl Controller {
 
     pub fn start(&self, o: RecordOptions) {
         let _ = self.tx.send(Cmd::Start(o));
+    }
+
+    pub fn mark(&self, params: screencraft_control::MarkerParams, send: screencraft_control::Responder) {
+        let _ = self.tx.send(Cmd::Marker(params, send));
     }
 
     pub fn stop(&self) {

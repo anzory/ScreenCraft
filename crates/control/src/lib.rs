@@ -20,6 +20,7 @@ const CLOSED_APP: &str =
 pub enum Request {
     Start,
     Status,
+    AddMarker(MarkerParams),
     Stop {
         recording_id: String,
     },
@@ -72,6 +73,24 @@ pub struct CapturePreview {
     pub height: u32,
     pub source_width: u32,
     pub source_height: u32,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MarkerParams {
+    pub recording_id: String,
+    /// Nonempty label, up to 256 characters.
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct MarkerResult {
+    pub recording_id: String,
+    pub label: String,
+    /// Milliseconds since the first video frame.
+    pub timestamp_ms: u64,
 }
 
 /// A rectangle in physical pixels relative to the selected display's top-left corner.
@@ -143,6 +162,7 @@ impl ControlCapabilities {
     pub fn for_desktop() -> Self {
         let mut tools: Vec<_> = RECORDING_TOOLS.into_iter().map(String::from).collect();
         tools.push("get_capture_setup".into());
+        tools.push("add_marker".into());
         if cfg!(any(windows, target_os = "macos")) {
             tools.extend(CAPTURE_AREA_TOOLS.map(String::from));
             tools.push("preview_capture".into());
@@ -172,6 +192,7 @@ pub enum Reply {
     Ok(Snapshot),
     Setup(CaptureSetup),
     Preview(CapturePreview),
+    Marker(MarkerResult),
     Displays(DisplayList),
     CaptureArea(CaptureArea),
     Error(String),
@@ -254,6 +275,7 @@ enum ClientReply<T> {
     Ok(T),
     Setup(T),
     Preview(T),
+    Marker(T),
     Displays(T),
     CaptureArea(T),
     Error(String),
@@ -280,7 +302,7 @@ pub async fn request<T: DeserializeOwned>(request: &Request) -> io::Result<T> {
         })??;
     let data = read_frame(&mut BufReader::new(stream.take(MAX_FRAME + 1))).await?;
     match serde_json::from_slice::<ClientReply<T>>(&data)? {
-        ClientReply::Ok(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
+        ClientReply::Ok(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
             Ok(data)
         }
         ClientReply::Error(error) => Err(io::Error::other(error)),

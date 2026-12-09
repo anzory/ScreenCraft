@@ -556,6 +556,10 @@ impl App {
                 Phase::Recording | Phase::Confirm => Reply::Ok(self.sessions.status(self.rec.phase, self.rec.elapsed_ms())),
                 Phase::Finishing => Reply::Error("ScreenCraft is finishing the current recording".into()),
             },
+            Request::AddMarker(params) => match self.sessions.validate_marker(self.rec.phase, &params.recording_id, &params.label) {
+                Ok(()) => return self.rec.controller.mark(params, send),
+                Err(e) => Reply::Error(e),
+            },
             Request::Stop { recording_id } => {
                 if self.sessions.request_stop(&recording_id, send) {
                     self.finish_recording(ctx, false);
