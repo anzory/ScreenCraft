@@ -20,6 +20,7 @@ const CLOSED_APP: &str =
 pub enum Request {
     Start,
     Status,
+    AddMarker(MarkerParams),
     Stop {
         recording_id: String,
     },
@@ -31,6 +32,24 @@ pub enum Request {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ListDisplaysParams {}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MarkerParams {
+    pub recording_id: String,
+    /// Nonempty label, up to 256 characters.
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct MarkerResult {
+    pub recording_id: String,
+    pub label: String,
+    /// Milliseconds since the first video frame.
+    pub timestamp_ms: u64,
+}
 
 /// A rectangle in physical pixels relative to the selected display's top-left corner.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -100,6 +119,7 @@ pub struct ControlCapabilities {
 impl ControlCapabilities {
     pub fn for_desktop() -> Self {
         let mut tools: Vec<_> = RECORDING_TOOLS.into_iter().map(String::from).collect();
+        tools.push("add_marker".into());
         if cfg!(any(windows, target_os = "macos")) {
             tools.extend(CAPTURE_AREA_TOOLS.map(String::from));
         }
@@ -126,6 +146,7 @@ pub struct Snapshot {
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
     Ok(Snapshot),
+    Marker(MarkerResult),
     Displays(DisplayList),
     CaptureArea(CaptureArea),
     Error(String),
@@ -206,6 +227,7 @@ type Dispatch = std::sync::Arc<dyn Fn(Command) -> io::Result<()> + Send + Sync>;
 #[serde(rename_all = "snake_case")]
 enum ClientReply<T> {
     Ok(T),
+    Marker(T),
     Displays(T),
     CaptureArea(T),
     Error(String),
@@ -232,7 +254,7 @@ pub async fn request<T: DeserializeOwned>(request: &Request) -> io::Result<T> {
         })??;
     let data = read_frame(&mut BufReader::new(stream.take(MAX_FRAME + 1))).await?;
     match serde_json::from_slice::<ClientReply<T>>(&data)? {
-        ClientReply::Ok(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
+        ClientReply::Ok(data) | ClientReply::Marker(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
             Ok(data)
         }
         ClientReply::Error(error) => Err(io::Error::other(error)),

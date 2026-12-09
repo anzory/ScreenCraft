@@ -55,6 +55,7 @@ the available tools change, including when you open or restart ScreenCraft.
 | `set_capture_area(display_id, x, y, width, height)` | Selects Area mode while idle and returns the selected rectangle. The recorder previews it before capture. |
 | `start_recording()` | Waits for the countdown and first captured frame, then returns `recording_id`. Repeated starts share the active session. |
 | `get_recording_status()` | Returns `state`, `recording_id` and `duration_ms`. States are `idle`, `countdown`, `starting`, `recording` and `finishing`. |
+| `add_marker(recording_id, label)` | Saves a named instant in the active recording. Returns its source-video `timestamp_ms` measured from the first captured frame. |
 | `stop_recording(recording_id)` | Waits for the project to be saved and returns its absolute `project_path` and the playable `screen_path` (`screen.mp4`). |
 
 On Windows and macOS, call `list_displays()` and use a returned ID. For example, if
@@ -68,7 +69,9 @@ The entire rectangle must fit on one display and be at least 2 × 2 pixels.
 An invalid request keeps the current selection. The rectangle selects source
 pixels; the recorder's output resolution limit and the encoder's even dimensions
 still apply to the saved video. On Linux, select the source in the desktop portal
-when recording starts. The CLI lists the three recording tools there.
+when recording starts. Markers are also available for an active portal recording.
+
+Call `add_marker` when an event becomes visible, using the ID from `start_recording`. Each call adds one marker. The saved package keeps them in `project.json` under `markers` as `{ "timestampMs": 1234, "label": "Menu opened" }`. Cuts and playback speed changes preserve the original source times.
 
 When an agent starts a recording, the ScreenCraft recorder bar expands for the
 three-second countdown without requesting keyboard focus. It says that an agent

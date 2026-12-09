@@ -16,7 +16,7 @@ use screencraft_capture::cfr::Cfr;
 use screencraft_capture::input::InputTracker;
 use screencraft_capture::pixels::crop_scale;
 use screencraft_capture::{create_capturer, CameraCapturer, CaptureRequest, Capturer, Event, StartInfo, Target};
-use screencraft_core::project::{Media, Project, Rect};
+use screencraft_core::project::{Media, Project, RecordingMarker, Rect};
 use screencraft_encode::color::{default_threads, to_i420, PixelOrder};
 use screencraft_encode::{
     AudioConfig, Container, Effort, ExportSettings, FileSink, HwPreference, ThreadedExporter, VideoCodec, VideoConfig, I420,
@@ -112,6 +112,7 @@ pub struct Recording {
     opts: RecordOptions,
     first_frame: Arc<Mutex<Option<u64>>>,
     encoder_name: String,
+    markers: Vec<RecordingMarker>,
 }
 
 struct WorkerResult {
@@ -303,6 +304,7 @@ impl Recording {
             opts,
             first_frame,
             encoder_name,
+            markers: Vec::new(),
         };
 
         // Wait for the first frame so the caller knows capture is really running.
@@ -330,6 +332,15 @@ impl Recording {
             Some(t0) => self.clock.now_ns().saturating_sub(t0) as f64 / 1e6,
             None => 0.0,
         }
+    }
+
+    pub fn add_marker(&mut self, label: String) -> Result<u64, String> {
+        if self.markers.len() >= 10_000 {
+            return Err("This recording already contains 10,000 markers".into());
+        }
+        let timestamp_ms = self.elapsed_ms() as u64;
+        self.markers.push(RecordingMarker { label, timestamp_ms });
+        Ok(timestamp_ms)
     }
 
     fn abort(&mut self) -> Result<(), String> {
@@ -405,6 +416,7 @@ impl Recording {
         let mut project = if self.opts.camera_only() { Project::talking_head(&stem, media) } else { Project::from_recording(&stem, media) };
         project.id = format!("{:x}", self.started_unix_ms as u64);
         project.created_at = format!("{}", self.started_unix_ms as u64);
+        project.markers = std::mem::take(&mut self.markers);
         self.opts.output.save_project(&project)?;
         Ok(Finished {
             package: self.opts.output.clone(),

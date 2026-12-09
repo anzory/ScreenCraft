@@ -710,6 +710,14 @@ pub struct Config {
     pub watermark: Watermark,
 }
 
+/// A named instant on the original screen-video timeline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingMarker {
+    pub timestamp_ms: u64,
+    pub label: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Project {
@@ -717,6 +725,8 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub created_at: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<RecordingMarker>,
     pub media: Media,
     pub scene: Scene,
     pub config: Config,
@@ -729,6 +739,7 @@ impl Default for Project {
             id: String::new(),
             name: "Untitled".into(),
             created_at: String::new(),
+            markers: Vec::new(),
             media: Media::default(),
             scene: Scene::default(),
             config: Config::default(),
@@ -797,5 +808,20 @@ mod tests {
         let q: Project = serde_json::from_str(r#"{"name":"x","config":{"cursor":{"size":40}}}"#).unwrap();
         assert_eq!(q.config.cursor.size, 40.0);
         assert_eq!(q.config.styles.corner_radius, 16.0);
+    }
+}
+
+#[cfg(test)]
+mod recording_marker_tests {
+    use super::*;
+    #[test]
+    fn legacy_projects_and_saved_marker_times_round_trip() {
+        let mut project: Project = serde_json::from_str("{}").unwrap();
+        assert!(project.markers.is_empty());
+        assert!(serde_json::to_value(&project).unwrap().get("markers").is_none());
+        project.markers.push(RecordingMarker { label: "Menu".into(), timestamp_ms: 1234 });
+        let value = serde_json::to_value(&project).unwrap();
+        assert_eq!(value["markers"][0]["timestampMs"], 1234);
+        assert_eq!(serde_json::from_value::<Project>(value).unwrap().markers, project.markers);
     }
 }
