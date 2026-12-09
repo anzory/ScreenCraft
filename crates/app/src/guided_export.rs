@@ -131,13 +131,14 @@ fn prepare(source: &Project, variant: &GuidedVariant, fps: u32) -> Result<Plan, 
             for (card_index, card) in cue.cards.iter().enumerate() {
                 let hold = f64::from(card.hold_ms);
                 if !(250..=30_000).contains(&card.hold_ms)
+                    || card.text.lines().count() > 4
                     || !plain_text(&card.text, 160, true, &font)
                     || card
                         .key
                         .as_ref()
                         .is_some_and(|key| !plain_text(key, 24, false, &font))
                 {
-                    return Err(format!("Cue {cue_index}, card {card_index} needs 250 to 30000 ms and supported text (1 to 160 characters, optional key up to 24 characters)."));
+                    return Err(format!("Cue {cue_index}, card {card_index} needs 250 to 30000 ms and supported text (1 to 160 characters across up to four lines, optional key up to 24 characters)."));
                 }
                 hold_time += hold;
                 if cue_index == variant.cover.cue_index && card_index == variant.cover.card_index {
@@ -411,7 +412,14 @@ pub(crate) fn export(
             if let Some(parent) = to.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            fs::copy(from, &to).map_err(|e| format!("Cannot copy {}: {e}", relative.display()))?;
+            let copy = || -> std::io::Result<()> {
+                // Content only: cloned media stays writable even when the archive is read-only.
+                let mut input = fs::File::open(from)?;
+                let mut output = fs::File::create_new(&to)?;
+                std::io::copy(&mut input, &mut output)?;
+                Ok(())
+            };
+            copy().map_err(|e| format!("Cannot copy {}: {e}", relative.display()))?;
         }
         package.save_project(&plan.project)?;
         let video = output.join(format!("{locale}.mp4"));
@@ -513,6 +521,26 @@ mod tests {
         let [x, y, w, h] = second.layers.bounds[0].rect;
         assert!(x > 0.0 && y > 0.0 && x + w < 640.0 && y + h < 360.0);
         assert!(second.layers.top.is_some());
+    }
+
+    #[test]
+    fn long_words_and_keycaps_stay_inside_small_square_frames() {
+        let source = Project::from_recording(
+            "Source",
+            Media {
+                duration_ms: 3000.0,
+                ..Default::default()
+            },
+        );
+        let mut input = variant();
+        input.cues[0].cards[1].text = "W".repeat(160);
+        input.cues[0].cards[1].key = Some("W".repeat(24));
+        let plan = prepare(&source, &input, 30).unwrap();
+        let track = compute_track(&plan.project, &InputLog::default(), 30.0);
+        let scene =
+            screencraft_render::build_scene(&plan.project, &track, plan.cover_frame, (360, 360));
+        let [x, y, w, h] = scene.layers.bounds[0].rect;
+        assert!(x > 0.0 && y > 0.0 && x + w < 360.0 && y + h < 360.0);
     }
 
     #[test]

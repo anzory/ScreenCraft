@@ -163,8 +163,8 @@ annotation. The freeze clip stores the exact held timestamp in `freezeSourceMs`;
 length is `(sourceEndMs - sourceStartMs) / timeScale`.
 
 The tool accepts up to four variants, up to 32 cues per variant, and up to four cards per cue.
-A card holds for 250–30,000 milliseconds, contains up to 160 supported font characters and has
-an optional key label of up to 24 characters. Each variant can contain up to five minutes of
+A card holds for 250–30,000 milliseconds, contains up to 160 supported font characters across
+up to four explicit lines, and has an optional key label of up to 24 characters. Each variant can contain up to five minutes of
 holds and fifteen minutes of playback. The original recording can be up to fifteen minutes.
 Export supports a shorter side of 360–1080 pixels and 24–60 FPS, defaulting to 720 pixels and
 30 FPS. Only one guided export can run at a time.

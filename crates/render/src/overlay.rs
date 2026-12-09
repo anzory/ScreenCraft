@@ -194,6 +194,25 @@ fn stroke(px: &mut Pixmap, path: &tiny_skia::Path, c: [f32; 4], w: f32, mask: Op
     px.stroke_path(path, &paint(c), &st, Transform::identity(), mask);
 }
 
+fn wrap_guided_text(font: &Font<'_>, text: &str, size: f32, width: f32) -> Vec<String> {
+    let mut wrapped = Vec::new();
+    for line in font.wrap(text, size, width) {
+        let mut part = String::new();
+        let mut used = 0.0;
+        for ch in line.chars() {
+            let advance = font.advance(ch, size);
+            if used + advance > width && !part.is_empty() {
+                wrapped.push(std::mem::take(&mut part));
+                used = 0.0;
+            }
+            part.push(ch);
+            used += advance;
+        }
+        wrapped.push(part);
+    }
+    wrapped
+}
+
 /// Keep the card inside the output frame, separate from the target where possible.
 fn guided_card(
     px: &mut Pixmap,
@@ -210,7 +229,7 @@ fn guided_card(
     let mut fs = (a.font_size as f32 * unit).clamp(12.0 * unit, 70.0 * unit);
     let key = a.guide_key.as_deref().filter(|key| !key.trim().is_empty());
     let (lines, body_h, key_fs) = loop {
-        let lines = font.wrap(&a.text, fs, max_w - 2.0 * pad);
+        let lines = wrap_guided_text(font, &a.text, fs, max_w - 2.0 * pad);
         let body_h = lines.len() as f32 * fs * 1.22;
         let key_fs = fs * 0.8;
         let widest = lines.iter().map(|line| font.width(line, fs)).fold(0.0, f32::max);
