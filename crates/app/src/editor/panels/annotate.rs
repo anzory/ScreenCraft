@@ -107,13 +107,38 @@ fn edit_annotation(st: &mut EditorState, ui: &mut Ui, a: &screencraft_core::proj
             });
         }};
     }
-    if k == "text" {
+    if k == "text" || k == "guide" {
         ui.add_space(6.0);
         kit::muted(ui, "Text");
         let mut text = a.text.clone();
         let r = ui.add(eframe::egui::TextEdit::multiline(&mut text).desired_rows(3).desired_width(f32::INFINITY).margin(eframe::egui::Margin::symmetric(10, 8)));
         if r.changed() {
             edit!("an-text", |x: &mut screencraft_core::project::Annotation| x.text = text.clone());
+        }
+        if k == "guide" {
+            let mut key = a.guide_key.clone().unwrap_or_default();
+            kit::muted(ui, "Key label");
+            if ui.text_edit_singleline(&mut key).changed() {
+                edit!("an-key", |x: &mut screencraft_core::project::Annotation| {
+                    x.guide_key = if key.trim().is_empty() { None } else { Some(key.clone()) };
+                });
+            }
+            if let Some(slice) = st.project.scene.slices.iter().find(|slice| Some(slice.id.as_str()) == a.guide_slice_id.as_deref()) {
+                let mut hold = (slice.source_end_ms - slice.source_start_ms) / slice.time_scale / 1000.0;
+                if kit::slider(ui, "Hold", &mut hold, 0.25, 30.0, 0.05, |v| format!("{v:.2} s")) {
+                    let slice_id = slice.id.clone();
+                    st.edit_keyed(Some(&format!("guided-hold-{slice_id}")), |p| {
+                        if let Some(s) = p.scene.slices.iter_mut().find(|s| s.id == slice_id) {
+                            s.source_end_ms = s.source_start_ms + hold * 1000.0 * s.time_scale;
+                        }
+                    });
+                }
+            }
+            kit::hint(ui, "Drag the card in the preview to move its pointer.");
+            if kit::btn_line(ui, "Delete card", true).clicked() {
+                st.delete_selected();
+            }
+            return;
         }
         let mut fs = a.font_size;
         if kit::slider(ui, "Size", &mut fs, 16.0, 140.0, 1.0, px) {

@@ -295,6 +295,10 @@ pub fn build_scene_with(p: &Project, track: &RenderTrack, i: usize, out: (u32, u
         screen_radius: corner,
         t_src: track.t_src.get(i).copied().unwrap_or(0.0),
         t_out_ms,
+        guided_slice_id: track.guided_holds
+            .get(track.guided_holds.partition_point(|(_, end, _)| *end <= t_out_ms))
+            .filter(|(start, _, _)| t_out_ms >= *start)
+            .map(|(_, _, id)| id.as_str()),
         screen_alpha: geo.sa,
     };
     let layers = overlay::build(p, &geom, &track.combos, out, g_cur.sr, corner);

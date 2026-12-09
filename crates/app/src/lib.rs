@@ -7,6 +7,7 @@ mod control_area;
 mod control_preview;
 pub mod editor;
 pub mod headless;
+mod guided_export;
 pub mod icons;
 pub mod imgdata;
 pub mod kit;

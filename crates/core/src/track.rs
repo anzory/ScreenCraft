@@ -66,6 +66,9 @@ pub struct RenderTrack {
     pub duration_ms: f64,
     pub count: usize,
     pub t_src: Vec<f64>,
+    /// Output start/end and slice ID for exact-frame holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guided_holds: Vec<(f64, f64, String)>,
     /// Camera zoom factor (1 = whole frame).
     pub zoom: Vec<f64>,
     /// Camera centre, normalised to the full source frame.
@@ -144,6 +147,11 @@ pub fn compute_track(p: &Project, input: &InputLog, fps: f64) -> RenderTrack {
     let mut lay_mix = 1.0f64;
     let mut lay_init = false;
     let starts = crate::timeline::slice_output_starts(slices);
+    for (i, s) in slices.iter().enumerate() {
+        if s.freeze_source_ms.is_some() {
+            tr.guided_holds.push((starts[i], starts.get(i + 1).copied().unwrap_or(duration), s.id.clone()));
+        }
+    }
 
     let crop_cx = crop.x + crop.width / 2.0;
     let crop_cy = crop.y + crop.height / 2.0;

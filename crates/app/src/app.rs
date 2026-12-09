@@ -5,7 +5,7 @@ use crate::editor::EditorState;
 use crate::prefs::Prefs;
 use crate::recorder::{Action, Evt, Mode, Phase, Recorder};
 use crate::recording_sessions::Sessions;
-use screencraft_control::{Command, ControlCapabilities, Listener, Reply, Request, Snapshot};
+use screencraft_control::{Command, ControlCapabilities, GuidedExportParams, Listener, Reply, Request, Responder, Snapshot};
 use eframe::egui::{self, Pos2, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -44,6 +44,7 @@ pub struct App {
     rec: Recorder,
     control: Option<Listener>,
     sessions: Sessions,
+    guided_export: Option<std::thread::JoinHandle<()>>,
     stop_on_start: bool,
     preview_job: Option<std::thread::JoinHandle<()>>,
     preview_consent: std::sync::Arc<()>,
@@ -191,6 +192,7 @@ impl App {
             rec,
             control: None,
             sessions: Sessions::default(),
+            guided_export: None,
             stop_on_start: false,
             preview_job: None,
             preview_consent: Default::default(),
@@ -497,6 +499,37 @@ impl App {
         }
     }
 
+    fn start_guided_export(&mut self, params: GuidedExportParams, send: Responder) {
+        if !cfg!(any(windows, target_os = "macos")) {
+            let _ = send.send(Reply::Error("Guided export needs a platform H.264 decoder.".into()));
+            return;
+        }
+        let source = if let Some(path) = params.source_project.as_deref() {
+            let requested = std::path::Path::new(path);
+            self.editors.iter().find_map(|editor| {
+                let absolute = std::path::absolute(&editor.ed.package.dir).ok()?;
+                (absolute == requested).then_some(absolute)
+            })
+        } else if let [editor] = self.editors.as_slice() {
+            std::path::absolute(&editor.ed.package.dir).ok()
+        } else {
+            None
+        };
+        let Some(source) = source else {
+            let _ = send.send(Reply::Error("Open the saved ScreenCraft project in the desktop app. If multiple projects are open, supply the absolute path of the intended package.".into()));
+            return;
+        };
+        if self.rec.phase != Phase::Idle || self.guided_export.as_ref().is_some_and(|job| !job.is_finished()) {
+            let _ = send.send(Reply::Error("Wait for the current ScreenCraft recording or guided export to finish.".into()));
+            return;
+        }
+        self.guided_export = Some(std::thread::spawn(move || {
+            let running = || !send.is_closed() && Prefs::mcp_allowed();
+            let result = crate::guided_export::export(&source, params, running);
+            let _ = send.send(result.map_or_else(Reply::Error, Reply::GuidedExport));
+        }));
+    }
+
     fn handle_control(&mut self, ctx: &egui::Context, (request, send): Command) {
         if send.is_closed() {
             return;
@@ -532,6 +565,7 @@ impl App {
                     }
                 }
             }
+            Request::ExportGuidedVariants(params) => return self.start_guided_export(params, send),
             Request::ListDisplays(_) => self.rec.control_displays().map_or_else(Reply::Error, Reply::Displays),
             Request::SetCaptureArea(area) => match self.rec.set_control_area(&area) {
                 Ok(()) => {

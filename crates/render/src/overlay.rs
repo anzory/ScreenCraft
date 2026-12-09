@@ -51,7 +51,7 @@ impl std::fmt::Debug for Layers {
 }
 
 /// The geometry annotations need.
-pub struct Geom {
+pub struct Geom<'a> {
     pub w: f32,
     pub h: f32,
     /// Where the screen is drawn.
@@ -64,6 +64,7 @@ pub struct Geom {
     pub screen_radius: f32,
     pub t_src: f64,
     pub t_out_ms: f64,
+    pub guided_slice_id: Option<&'a str>,
     pub screen_alpha: f32,
 }
 
@@ -168,7 +169,7 @@ fn watermark_pixmap(url: &str) -> Option<Arc<Pixmap>> {
 // ---- annotations --------------------------------------------------------------------------
 
 struct Ctx<'a> {
-    g: &'a Geom,
+    g: &'a Geom<'a>,
     s: f32,
     font: Option<Font<'static>>,
     font_bold: Option<Font<'static>>,
@@ -193,6 +194,86 @@ fn stroke(px: &mut Pixmap, path: &tiny_skia::Path, c: [f32; 4], w: f32, mask: Op
     px.stroke_path(path, &paint(c), &st, Transform::identity(), mask);
 }
 
+/// Keep the card inside the output frame, separate from the target where possible.
+fn guided_card(
+    px: &mut Pixmap,
+    g: &Geom,
+    a: &Annotation,
+    font: &Font<'_>,
+    anchor: (f32, f32),
+    bounds: &mut Vec<Bound>,
+) {
+    let unit = g.w.min(g.h) / 720.0;
+    let pad = 16.0 * unit;
+    let short_side = g.w.min(g.h);
+    let max_w = (g.w * 0.76).min(short_side * 1.15);
+    let mut fs = (a.font_size as f32 * unit).clamp(12.0 * unit, 70.0 * unit);
+    let key = a.guide_key.as_deref().filter(|key| !key.trim().is_empty());
+    let (lines, body_h, key_fs) = loop {
+        let lines = font.wrap(&a.text, fs, max_w - 2.0 * pad);
+        let body_h = lines.len() as f32 * fs * 1.22;
+        let key_fs = fs * 0.8;
+        let widest = lines.iter().map(|line| font.width(line, fs)).fold(0.0, f32::max);
+        let key_width = key.map_or(0.0, |key| font.width(key, key_fs) + pad);
+        let full_h = body_h + key.map_or(0.0, |_| key_fs * 1.6 + pad) + 2.0 * pad;
+        if widest.max(key_width) <= max_w - 2.0 * pad && full_h <= g.h - 2.0 * pad || fs < 5.0 * unit {
+            break (lines, body_h, key_fs);
+        }
+        fs *= 0.9;
+    };
+    let body_w = lines.iter().map(|line| font.width(line, fs)).fold(0.0, f32::max);
+    let key_w = key.map_or(0.0, |key| font.width(key, key_fs) + pad);
+    let key_h = key_fs * 1.6;
+    let w = body_w.max(key_w) + 2.0 * pad;
+    let h = body_h + key.map_or(0.0, |_| key_h + pad) + 2.0 * pad;
+    let (ax, ay) = (
+        anchor.0.clamp(pad * 0.6, g.w - pad * 0.6),
+        anchor.1.clamp(pad * 0.6, g.h - pad * 0.6),
+    );
+    let x = (ax - w / 2.0).clamp(pad, (g.w - w - pad).max(pad));
+    let gap = pad * 1.45;
+    let below = ay + gap;
+    let above = ay - gap - h;
+    let y = if below + h <= g.h - pad { below } else { above.max(pad) };
+    let tip = (ax.clamp(x + pad * 0.5, x + w - pad * 0.5), ay.clamp(y, y + h));
+    let accent = color_of("#80e1ff");
+    let dark = color_of("#101820");
+    let mut leader = PathBuilder::new();
+    leader.move_to(ax, ay);
+    leader.line_to(tip.0, tip.1);
+    if let Some(path) = leader.finish() {
+        stroke(px, &path, dark, 6.0 * unit, None);
+        stroke(px, &path, accent, 3.0 * unit, None);
+    }
+    let radius = 7.0 * unit;
+    if let Some(pin) = skia::ellipse(ax - radius, ay - radius, 2.0 * radius, 2.0 * radius) {
+        fill(px, &pin, accent, None);
+        stroke(px, &pin, dark, 2.5 * unit, None);
+    }
+    if let Some(path) = rr_path(x, y, w, h, 11.0 * unit) {
+        fill(px, &path, color_of(&a.fill), None);
+        stroke(px, &path, accent, 1.5 * unit, None);
+    }
+    let (asc, desc) = font.metrics(fs);
+    let top_to_base = asc / (asc + desc) * fs;
+    for (i, line) in lines.iter().enumerate() {
+        let base = y + pad + i as f32 * fs * 1.22 + top_to_base;
+        if let Some(path) = font.path(line, x + pad, base, fs) {
+            fill(px, &path, color_of(&a.color), None);
+        }
+    }
+    if let Some(key) = key {
+        let (kx, ky) = (x + pad, y + pad + body_h + pad);
+        if let Some(path) = rr_path(kx, ky, key_w, key_h, 5.0 * unit) {
+            fill(px, &path, accent, None);
+        }
+        if let Some(path) = font.path(key, kx + pad / 2.0, ky + key_h / 2.0 + key_fs * 0.32, key_fs) {
+            fill(px, &path, dark, None);
+        }
+    }
+    bounds.push(Bound { id: a.id.clone(), rect: [x, y, w, h], arrow: None });
+}
+
 /// Annotations in `space` ("content" or "screen"). Returns the layer (None when nothing drew).
 fn annotations(p: &Project, cx: &Ctx, space: &str, bounds: &mut Vec<Bound>, effects: &mut Vec<Effect>) -> Option<Arc<Pixmap>> {
     let g = cx.g;
@@ -211,6 +292,9 @@ fn annotations(p: &Project, cx: &Ctx, space: &str, bounds: &mut Vec<Bound>, effe
     let to_y = |n: f64| g.sr[1] + ((n as f32 - g.view[1]) / g.view[3]) * g.sr[3];
     let zoom_k = g.zoom * (g.sr[2] / g.content_r[2].max(1.0));
     for a in list {
+        if a.kind == "guide" {
+            continue;
+        }
         let a_space = if a.space.is_empty() { "screen" } else { a.space.as_str() };
         if a_space != space || g.t_src < a.source_start_ms || g.t_src >= a.source_end_ms {
             continue;
@@ -567,6 +651,22 @@ pub fn build(p: &Project, g: &Geom, combos: &[ComboMark], out: (u32, u32), devic
     // captions use the heavier weight
     let cx2 = Ctx { g, s, font: Font::at_weight(400.0), font_bold: Font::at_weight(800.0) };
     subtitles(p, &cx2, &mut top);
+    if let Some(id) = g.guided_slice_id {
+        if let Some(card) = p.scene.annotations.iter().find(|a| a.kind == "guide" && a.guide_slice_id.as_deref() == Some(id)) {
+            if let Some(font) = cx.font_bold.as_ref().or(cx.font.as_ref()) {
+                if top.is_none() {
+                    top = pm(g.w, g.h);
+                }
+                if let Some(px) = top.as_mut() {
+                    let anchor = (
+                        g.sr[0] + (card.x as f32 - g.view[0]) / g.view[2] * g.sr[2],
+                        g.sr[1] + (card.y as f32 - g.view[1]) / g.view[3] * g.sr[3],
+                    );
+                    guided_card(px, g, card, font, anchor, &mut layers.bounds);
+                }
+            }
+        }
+    }
     layers.top = top.map(Arc::new);
     layers
 }

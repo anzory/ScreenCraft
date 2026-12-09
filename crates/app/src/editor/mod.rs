@@ -724,7 +724,7 @@ impl EditorState {
                     Sel::Annot(_) => {
                         if let Some(i) = p.scene.annotations.iter().position(|x| x.id == id) {
                             let it = p.scene.annotations[i].clone();
-                            if src > it.source_start_ms + 50.0 && src < it.source_end_ms - 50.0 {
+                            if it.guide_slice_id.is_none() && src > it.source_start_ms + 50.0 && src < it.source_end_ms - 50.0 {
                                 let mut r = it;
                                 r.id = new.clone();
                                 r.source_start_ms = src;
@@ -861,6 +861,9 @@ impl EditorState {
     pub fn duplicate_selected(&mut self) {
         match self.sel.clone() {
             Sel::Annot(id) => {
+                if self.project.scene.annotations.iter().any(|a| a.id == id && a.guide_slice_id.is_some()) {
+                    return;
+                }
                 let nid = self.new_id("annot");
                 let n2 = nid.clone();
                 self.edit(|p| {
@@ -877,11 +880,17 @@ impl EditorState {
             Sel::Slice(id) => {
                 let nid = self.new_id("slice");
                 let n2 = nid.clone();
+                let note_id = self.new_id("annot");
                 self.edit(|p| {
                     if let Some(i) = p.scene.slices.iter().position(|x| x.id == id) {
                         let mut c = p.scene.slices[i].clone();
-                        c.id = n2;
+                        c.id = n2.clone();
                         p.scene.slices.insert(i + 1, c);
+                        if let Some(mut card) = p.scene.annotations.iter().find(|a| a.guide_slice_id.as_deref() == Some(id.as_str())).cloned() {
+                            card.id = note_id;
+                            card.guide_slice_id = Some(n2);
+                            p.scene.annotations.push(card);
+                        }
                     }
                 });
                 self.select(Sel::Slice(nid));
@@ -907,7 +916,10 @@ impl EditorState {
             }
             Sel::Slice(id) => {
                 if self.project.scene.slices.len() > 1 {
-                    self.edit(|p| p.scene.slices.retain(|s| s.id != id));
+                    self.edit(|p| {
+                        p.scene.slices.retain(|s| s.id != id);
+                        p.scene.annotations.retain(|a| a.guide_slice_id.as_deref() != Some(id.as_str()));
+                    });
                     let d = self.duration_ms();
                     self.seek(self.playhead_ms.min(d));
                 }
@@ -1510,7 +1522,7 @@ impl EditorState {
             for w in corners.windows(2) {
                 ui.painter().extend(egui::Shape::dashed_line(&[w[0], w[1]], Stroke::new(2.0 * u * k, accent), 6.0 * u * k, 4.0 * u * k));
             }
-            if a.kind != "text" {
+            if a.kind != "text" && a.kind != "guide" {
                 ui.painter().rect_filled(Rect::from_center_size(r_outer.right_bottom(), Vec2::splat(10.0 * u * k)), 0.0, accent);
             }
         }
@@ -1539,7 +1551,7 @@ impl EditorState {
                     let pad = 10.0 * u;
                     let [bx, by, bw, bh] = b.rect;
                     if px >= bx - pad && px <= bx + bw + pad && py >= by - pad && py <= by + bh + pad {
-                        mode = Some(if a.kind != "text" && near(bx + bw, by + bh, 18.0) { DragMode::Resize } else { DragMode::Move });
+                        mode = Some(if a.kind != "text" && a.kind != "guide" && near(bx + bw, by + bh, 18.0) { DragMode::Resize } else { DragMode::Move });
                     }
                 }
                 let _ = is_arrow;
@@ -1561,6 +1573,10 @@ impl EditorState {
                             DragMode::Move => {
                                 x.x = s.0 + dx;
                                 x.y = s.1 + dy;
+                                if x.kind == "guide" {
+                                    x.x = x.x.clamp(0.0, 1.0);
+                                    x.y = x.y.clamp(0.0, 1.0);
+                                }
                                 if x.kind == "arrow" {
                                     x.x2 = s.4 + dx;
                                     x.y2 = s.5 + dy;

@@ -172,6 +172,7 @@ pub enum MenuAction {
     OpenProject(PathBuf),
     RevealFolder,
     ChooseFolder,
+    ChooseProject,
 }
 
 #[derive(Clone, Debug)]
@@ -586,6 +587,7 @@ impl Recorder {
         if list.is_empty() {
             v.push(MenuItem::Item { label: "No projects yet".into(), sub: String::new(), checked: false, action: MenuAction::None });
         }
+        v.push(MenuItem::Item { label: "Open project folder…".into(), sub: String::new(), checked: false, action: MenuAction::ChooseProject });
         v.push(MenuItem::Header("Raw recordings folder".into()));
         v.push(MenuItem::Item { label: "Open recordings folder".into(), sub: prefs.recordings_dir.display().to_string(), checked: false, action: MenuAction::RevealFolder });
         v.push(MenuItem::Item { label: "Choose recordings folder…".into(), sub: String::new(), checked: false, action: MenuAction::ChooseFolder });
@@ -618,6 +620,11 @@ impl Recorder {
             MenuAction::SysOff => prefs.system_audio = false,
             MenuAction::SysOn => prefs.system_audio = true,
             MenuAction::OpenProject(dir) => return Action::OpenProject(dir),
+            MenuAction::ChooseProject => {
+                if let Some(dir) = rfd::FileDialog::new().set_title("Open ScreenCraft project folder").set_directory(&prefs.recordings_dir).pick_folder() {
+                    return Action::OpenProject(dir);
+                }
+            }
             MenuAction::RevealFolder => {
                 let _ = crate::editor::open_url(&prefs.recordings_dir.to_string_lossy());
             }

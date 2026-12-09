@@ -10,6 +10,9 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
+mod guided;
+pub use guided::*;
+
 const MAX_FRAME: u64 = 1024 * 1024;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(2);
 const CLOSED_APP: &str =
@@ -28,6 +31,7 @@ pub enum Request {
     PreviewCapture,
     ListDisplays(ListDisplaysParams),
     SetCaptureArea(CaptureArea),
+    ExportGuidedVariants(GuidedExportParams),
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -149,6 +153,7 @@ pub struct DisplayList {
 pub const CONTROL_PROTOCOL_VERSION: u32 = 1;
 pub const RECORDING_TOOLS: [&str; 3] =
     ["get_recording_status", "start_recording", "stop_recording"];
+pub const GUIDED_EXPORT_TOOL: &str = "export_guided_variants";
 pub const CAPTURE_AREA_TOOLS: [&str; 2] = ["list_displays", "set_capture_area"];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -166,6 +171,7 @@ impl ControlCapabilities {
         if cfg!(any(windows, target_os = "macos")) {
             tools.extend(CAPTURE_AREA_TOOLS.map(String::from));
             tools.push("preview_capture".into());
+            tools.push(GUIDED_EXPORT_TOOL.into());
         }
         Self {
             protocol_version: CONTROL_PROTOCOL_VERSION,
@@ -195,6 +201,7 @@ pub enum Reply {
     Marker(MarkerResult),
     Displays(DisplayList),
     CaptureArea(CaptureArea),
+    GuidedExport(GuidedExportResult),
     Error(String),
 }
 
@@ -278,6 +285,7 @@ enum ClientReply<T> {
     Marker(T),
     Displays(T),
     CaptureArea(T),
+    GuidedExport(T),
     Error(String),
 }
 
@@ -302,7 +310,7 @@ pub async fn request<T: DeserializeOwned>(request: &Request) -> io::Result<T> {
         })??;
     let data = read_frame(&mut BufReader::new(stream.take(MAX_FRAME + 1))).await?;
     match serde_json::from_slice::<ClientReply<T>>(&data)? {
-        ClientReply::Ok(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
+        ClientReply::Ok(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
             Ok(data)
         }
         ClientReply::Error(error) => Err(io::Error::other(error)),
@@ -361,7 +369,7 @@ async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, dispatch: Dispat
                 },
             }
         }
-        Err(e) => Reply::Error(format!("Invalid recording request: {e}")),
+        Err(e) => Reply::Error(format!("Invalid ScreenCraft request: {e}")),
     };
     if let Ok(bytes) = encode_frame(&reply) {
         let _ = tokio::time::timeout(OPEN_TIMEOUT, stream.write_all(&bytes)).await;
@@ -408,6 +416,25 @@ mod tests {
                 cfg!(any(windows, target_os = "macos"))
             );
         }
+    }
+
+    #[test]
+    fn guided_export_deserializes_nested_request_and_rejects_unknown_card_fields() {
+        let advertises = ControlCapabilities::for_desktop().tools.iter().any(|t| t == GUIDED_EXPORT_TOOL);
+        assert_eq!(advertises, cfg!(any(windows, target_os = "macos")));
+        let mut wire = json!({
+            "command": "export_guided_variants", "output_name": "Guides", "variants": [{
+                "locale": "en", "cues": [{"source_ms": 600, "resume_ms": 800,
+                    "anchor": {"x": 0.2, "y": 0.5}, "cards": [{"text": "Save", "hold_ms": 750}]}],
+                "cover": {"cue_index": 0, "card_index": 0}
+            }]
+        });
+        let Request::ExportGuidedVariants(request) = serde_json::from_value(wire.clone()).unwrap() else {
+            panic!("expected a guided export request");
+        };
+        assert_eq!(request.variants[0].cues[0].resume_ms, Some(800));
+        wire["variants"][0]["cues"][0]["cards"][0]["unsafe"] = json!(true);
+        assert!(serde_json::from_value::<Request>(wire).is_err());
     }
 
     #[test]
