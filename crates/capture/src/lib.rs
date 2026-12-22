@@ -22,6 +22,8 @@ mod backend_macos;
 use backend_macos as platform;
 
 #[cfg(windows)]
+pub mod private_desktop;
+#[cfg(windows)]
 pub mod monitors;
 #[cfg(windows)]
 mod backend_windows;
@@ -81,11 +83,22 @@ pub enum Target {
     /// `None` = the main display.
     Display(Option<u32>),
     Window(u32),
+    /// A frame feed explicitly shared by its owner on a separate Win32 desktop.
+    #[cfg(windows)]
+    PrivateDesktop(private_desktop::Source),
     /// A rectangle in global logical points.
     Area { display: Option<u32>, rect: Rect },
     /// No screen at all: the camera is the picture (a talking-head video). `vertical` crops or
     /// keeps the picture in 9:16. Served by [`camera_capture::CameraCapturer`], not the OS backends.
     Camera { vertical: bool },
+}
+
+impl Target {
+    pub fn private_desktop(&self) -> bool {
+        #[cfg(windows)]
+        if matches!(self, Self::PrivateDesktop(_)) { return true; }
+        false
+    }
 }
 
 #[derive(Clone, Debug)]

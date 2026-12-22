@@ -185,6 +185,10 @@ can also [save a frame at a marker or export marked frames](mcp/README.md).
 with optional simultaneous recording. [Live output setup](streaming/README.md)
 requires an optional Python runtime and separate permission for MCP streaming.
 
+On Windows, choose **Window → Private desktop…** to connect to a cooperating
+application on an inactive Win32 desktop. The [two-window demo and integration guide](private_desktop/README.md)
+explain how to share a canvas and record it without capturing local input.
+
 1. Pick **Display / Window / Area**, choose the camera and audio inputs, press **Record** (or the
    shortcut). Press **Stop** in the bar, or use the shortcut again.
 2. The recording opens in the editor with zooms already generated from your clicks and typing.

@@ -200,6 +200,21 @@ holds and fifteen minutes of playback. The original recording can be up to fifte
 Export supports a shorter side of 360–1080 pixels and 24–60 FPS, defaulting to 720 pixels and
 30 FPS. Only one guided export can run at a time.
 
+## Private desktop on Windows
+
+Connect a [private desktop publisher](../private_desktop/README.md) from
+**Window → Private desktop…** in the desktop app. Enable both **Allow agent recording**
+and the source-specific **Allow MCP capture of this source until disconnected**.
+MCP cannot submit a session code, select a desktop by name or use `set_capture_area`
+to switch this source to a visible display.
+
+Check `get_capture_setup` for `mode: "private_desktop"`, a null display ID and
+no source error. Use `preview_capture`, `take_screenshot`, `start_recording`,
+`add_marker` and `stop_recording` as usual. Leave `include_cursor` off. Live
+output requires the additional profile grant. Local audio and overlays are disabled.
+If the publisher disconnects, ScreenCraft stops capture and saves the existing
+recording. Reconnect in the app before starting another capture.
+
 ## Live output
 
 Install the [optional runtime](../streaming/README.md). In addition to recording access, enable

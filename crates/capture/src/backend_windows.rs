@@ -178,6 +178,7 @@ fn resolve(req: &CaptureRequest) -> Result<(Display, crate::ScreenGeometry), Str
 fn resolve_geometry(req: &CaptureRequest, still: bool) -> Result<(Display, crate::ScreenGeometry), String> {
     // Resolve the display and the capture rectangle in that display's physical pixels.
     let (display, phys_crop): (Display, (i32, i32, i32, i32)) = match &req.target {
+        Target::PrivateDesktop(_) => return Err("Private desktop frames cannot come from DXGI".into()),
         Target::Camera { .. } => return Err("the camera is recorded by the camera capturer".into()),
         Target::Display(id) => {
             let d = monitors::display(*id).ok_or("display not found")?;
@@ -226,6 +227,7 @@ fn resolve_geometry(req: &CaptureRequest, still: bool) -> Result<(Display, crate
 
 /// A still uses the exact selected pixels, including odd widths and heights.
 pub fn capture_still(req: &CaptureRequest) -> Result<Frame, String> {
+    if let Target::PrivateDesktop(source) = &req.target { return source.still(None); }
     let (display, geometry) = resolve_geometry(req, true)?;
     let crop = geometry.physical_area.ok_or("Missing source rectangle")?;
     let mut dup = Duplication::new(&display)?;
@@ -243,6 +245,7 @@ pub fn capture_still(req: &CaptureRequest) -> Result<Frame, String> {
 }
 
 pub fn screen_geometry(req: &CaptureRequest) -> Result<crate::ScreenGeometry, String> {
+    if let Target::PrivateDesktop(source) = &req.target { return source.geometry(req.max_long_side); }
     resolve(req).map(|(_, geometry)| geometry)
 }
 
@@ -250,6 +253,13 @@ impl Capturer for PlatformCapturer {
     fn start(&mut self, req: &CaptureRequest, clock: Clock, tx: SyncSender<Event>) -> Result<StartInfo, String> {
         if self.thread.is_some() {
             return Err("already capturing".into());
+        }
+        if let Target::PrivateDesktop(source) = &req.target {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (info, thread) = source.spawn(req.max_long_side, req.fps, clock, tx, stop.clone())?;
+            self.stop = Some(stop);
+            self.thread = Some(thread);
+            return Ok(info);
         }
         let (display, geometry) = resolve(req)?;
         let bounds = geometry.bounds;
@@ -319,6 +329,7 @@ impl Capturer for PlatformCapturer {
             s.store(true, Ordering::SeqCst);
         }
         if let Some(t) = self.thread.take() {
+            t.thread().unpark();
             let _ = t.join();
         }
     }

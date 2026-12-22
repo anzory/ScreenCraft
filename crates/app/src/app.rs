@@ -33,6 +33,8 @@ fn set_transparent_window_background(handle: std::num::NonZeroIsize) {
     }
 }
 
+#[cfg(windows)]
+mod private_desktop;
 mod screenshots;
 mod streams;
 
@@ -45,6 +47,8 @@ struct EditorWin {
 pub struct App {
     prefs: Prefs,
     streams: streams::Streams,
+    #[cfg(windows)]
+    private: private_desktop::Panel,
     rec: Recorder,
     control: Option<Listener>,
     sessions: Sessions,
@@ -157,6 +161,11 @@ impl App {
             "sys" => self.rec.menu_for_dev(crate::recorder::MenuKind::Sys, &self.prefs),
             "folder" => self.rec.menu_for_dev(crate::recorder::MenuKind::Folder, &self.prefs),
             "camera" => self.rec.menu_for_dev(crate::recorder::MenuKind::Camera, &self.prefs),
+            #[cfg(windows)]
+            "private-desktop" => {
+                self.rec.mode = Mode::PrivateDesktop;
+                return;
+            }
             "mode-camera" => {
                 self.rec.mode = Mode::Camera;
                 self.prefs.vertical = true;
@@ -202,6 +211,8 @@ impl App {
         let mut app = Self {
             rec,
             streams: Default::default(),
+            #[cfg(windows)]
+            private: Default::default(),
             control: None,
             sessions: Sessions::default(),
             guided_export: None,
@@ -300,6 +311,18 @@ impl App {
         }
         if from_mcp && ctx.input(|i| i.viewport().minimized == Some(true)) {
             return Err("Restore the ScreenCraft recorder so its MCP recording indicator is visible");
+        }
+        #[cfg(windows)]
+        if self.rec.mode.is_private() {
+            if self.rec.private_source.is_none() {
+                self.private.open = true;
+                return Err("Connect a private desktop publisher in Window first");
+            }
+            if self.rec.preview_request(&self.prefs)
+                .and_then(|req| screencraft_capture::screen_geometry(&req)).is_err() {
+                self.rec.show_error("Private desktop disconnected. Reconnect in Window.");
+                return Err("Private desktop disconnected");
+            }
         }
         if self.rec.mode == Mode::Camera && !self.prefs.camera {
             self.rec.show_error("Turn the camera on to record a talking-head video.");
@@ -459,6 +482,17 @@ impl App {
                 self.rec.show_error(e);
             }
         }
+        if self.rec.mode.is_private() && matches!(self.rec.phase, Phase::Recording | Phase::Confirm)
+            && self.rec.stats.as_ref().is_some_and(|s| s.source_finished.load(std::sync::atomic::Ordering::Acquire)) {
+            self.finish_recording(ctx, false);
+            self.rec.show_error("Private desktop disconnected. Capture stopped.");
+            #[cfg(windows)]
+            {
+                self.rec.private_source = None;
+                self.private = Default::default();
+                self.streams.revoke();
+            }
+        }
         // Global shortcuts.
         if self._hotkeys.is_some() {
             while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
@@ -528,6 +562,8 @@ impl App {
 
     fn revoke_control(&mut self, ctx: &egui::Context) {
         self.streams.revoke();
+        #[cfg(windows)]
+        { self.private.allowed = false; }
         if self.streams.agent { self.stop_stream(ctx, None); }
         self.preview_consent = Default::default();
         self.control = None;
@@ -576,6 +612,13 @@ impl App {
             self.rec.agent_recording_allowed = false;
             self.revoke_control(ctx);
             return;
+        }
+        #[cfg(windows)]
+        if self.rec.mode.is_private() {
+            if let Err(message) = self.private.check(&request) {
+                let _ = send.send(Reply::Error(message.into()));
+                return;
+            }
         }
         let reply = match request {
             Request::GetStreamSetup | Request::ListStreamProfiles | Request::GetStreamStatus |
@@ -655,6 +698,10 @@ impl App {
     fn handle_action(&mut self, ctx: &egui::Context, a: Action) {
         match a {
             Action::None => {}
+            #[cfg(windows)]
+            Action::PrivateDesktop => {
+                if self.rec.phase == Phase::Idle { self.private.open = true; }
+            }
             Action::Live => self.streams.open = true,
             Action::Screenshot => self.screenshot(ctx, Default::default(), None),
             Action::Record => { let _ = self.begin_recording(ctx, false); }
@@ -999,6 +1046,8 @@ impl App {
             };
             crate::area::draw_frame(&ctx, rect, style, frame_displays);
         }
+        #[cfg(windows)]
+        self.private_window(&ctx);
         self.stream_window(&ctx);
         if self.show_permissions {
             self.show_permissions = crate::permissions::show(&ctx, &mut self.rec);

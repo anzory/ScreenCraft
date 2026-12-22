@@ -50,6 +50,13 @@ impl Recorder {
             system_audio: prefs.system_audio && self.mode != Mode::Camera,
             source_error: None,
         };
+        if self.mode.is_private() {
+            setup.microphone = false;
+            setup.microphone_id = None;
+            setup.camera = false;
+            setup.camera_id = None;
+            setup.system_audio = false;
+        }
         let resolved = self.preview_request(prefs).and_then(|req| {
             if let Target::Camera { vertical } = req.target {
                 let frame = self

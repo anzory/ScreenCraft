@@ -67,6 +67,7 @@ impl std::fmt::Debug for CameraSpec {
 pub struct LiveStats {
     pub frames: AtomicU64,
     pub repeated_frames: AtomicU64,
+    pub source_finished: std::sync::atomic::AtomicBool,
     mic_peak: AtomicU32,
     system_peak: AtomicU32,
 }
@@ -264,6 +265,15 @@ impl Recording {
 
     fn start_inner(mut opts: RecordOptions, mut capturer: Box<dyn Capturer>, stream_only: bool) -> Result<Self, String> {
         let camera_only = matches!(opts.target, Target::Camera { .. });
+        let private = opts.target.private_desktop();
+        if private {
+            // The producer owns the entire picture. Local input and audio
+            // belong to a different desktop and must never be attached.
+            opts.system_audio = false;
+            opts.microphone = false;
+            opts.microphone_id = None;
+            opts.camera = None;
+        }
         if camera_only {
             // nothing plays "on the computer" in a talking-head video
             opts.system_audio = false;
@@ -292,10 +302,12 @@ impl Recording {
             system_audio: opts.system_audio,
         };
         // no cursor, clicks or keys to log when the camera is the picture
-        let tracker = (!camera_only && !stream_only).then(|| {
+        let tracker = (!private && !camera_only && !stream_only).then(|| {
             InputTracker::start(match &opts.target {
                 Target::Display(d) => *d,
                 Target::Area { display, .. } => *display,
+                #[cfg(windows)]
+                Target::PrivateDesktop(_) => None,
                 Target::Window(_) | Target::Camera { .. } => None,
             })
         });
@@ -394,7 +406,8 @@ impl Recording {
             std::thread::Builder::new()
                 .name("screencraft-record".into())
                 .spawn(move || {
-                    let result = worker_loop(cap_rx, audio_rx, ctl_rx, exporter, tracks, fps, (cw, ch), stats, first, stop_time, &live);
+                    let result = worker_loop(cap_rx, audio_rx, ctl_rx, exporter, tracks, fps, (cw, ch), stats.clone(), first, stop_time, &live);
+                    stats.source_finished.store(true, Ordering::Release);
                     live.close();
                     result
                 })
@@ -433,6 +446,10 @@ impl Recording {
         // Wait for the first frame so the caller knows capture is really running.
         let deadline = std::time::Instant::now() + Duration::from_secs(6);
         while rec.first_frame.lock().unwrap().is_none() {
+            if private && rec.stats.source_finished.load(Ordering::Acquire) {
+                let _ = rec.abort();
+                return Err("Private desktop disconnected before the first frame".into());
+            }
             if std::time::Instant::now() > deadline {
                 let _ = rec.abort();
                 return Err("screen capture produced no frames (check the Screen Recording permission)".into());
@@ -553,6 +570,11 @@ impl Recording {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Recording".into());
         let mut project = if self.opts.camera_only() { Project::talking_head(&stem, media) } else { Project::from_recording(&stem, media) };
+        // With no input track the editor would otherwise place its default
+        // pointer at the center of the producer's picture.
+        if self.opts.target.private_desktop() {
+            project.config.cursor.hide = true;
+        }
         project.id = format!("{:x}", self.started_unix_ms as u64);
         project.created_at = format!("{}", self.started_unix_ms as u64);
         project.markers = std::mem::take(&mut self.markers);

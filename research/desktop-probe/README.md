@@ -35,7 +35,9 @@ Input desktop checks remained unchanged and desktop handles closed in both runs.
 
 These results apply to the GDI fixture and this Windows session. They do not establish
 capture of an entire inactive desktop or compatibility with GPU-rendered applications.
-General desktop capture is not offered in the application.
+ScreenCraft now offers a [cooperative source](../../private_desktop/README.md) for
+an application that explicitly publishes its own windows or rendered canvas.
+The experiment does not establish a general desktop framebuffer.
 
 ## Interpreting results
 

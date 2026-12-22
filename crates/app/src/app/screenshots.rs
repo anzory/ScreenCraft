@@ -179,6 +179,9 @@ impl App {
         {
             return Err("Another screenshot or preview is running".into());
         }
+        if cursor && self.rec.mode.is_private() {
+            return Err("The local cursor is not part of a private desktop".into());
+        }
         let cursor = cursor && self.rec.mode != Mode::Camera;
         if cursor && !cfg!(windows) {
             return Err("The cursor overlay is available on Windows".into());

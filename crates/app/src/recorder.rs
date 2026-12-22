@@ -64,6 +64,8 @@ pub const FPS_CHOICES: [u32; 2] = [30, 60];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
+    #[cfg(windows)]
+    PrivateDesktop,
     Display,
     Window,
     Area,
@@ -72,8 +74,16 @@ pub enum Mode {
 }
 
 impl Mode {
+    pub(crate) fn is_private(self) -> bool {
+        #[cfg(windows)]
+        if self == Mode::PrivateDesktop { return true; }
+        false
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
+            #[cfg(windows)]
+            Mode::PrivateDesktop => "private_desktop",
             Mode::Display => "display",
             Mode::Window => "window",
             Mode::Area => "area",
@@ -192,6 +202,8 @@ enum Probe {
 #[derive(Clone, Debug)]
 pub enum MenuAction {
     None,
+    #[cfg(windows)]
+    PrivateDesktop,
     PickWindow(u32, String),
     PickDisplay(u32),
     Resolution(u32),
@@ -236,6 +248,8 @@ pub struct Menu {
 pub enum Action {
     None,
     Screenshot,
+    #[cfg(windows)]
+    PrivateDesktop,
     Live,
     Record,
     Stop,
@@ -253,6 +267,8 @@ pub enum Action {
 
 pub struct Recorder {
     pub mode: Mode,
+    #[cfg(windows)]
+    pub(crate) private_source: Option<screencraft_capture::private_desktop::Source>,
     pub sources: Option<Result<Sources, String>>,
     sources_at: Option<Instant>,
     pub display: Option<u32>,
@@ -296,12 +312,16 @@ impl Recorder {
     pub fn new(ctx: &egui::Context, prefs: &Prefs) -> Self {
         let (probe_tx, probe_rx) = channel();
         let mode = match prefs.mode.as_str() {
+            #[cfg(windows)]
+            "private_desktop" => Mode::PrivateDesktop,
             "camera" if prefs.camera => Mode::Camera,
             // an area or window pick does not survive a restart, so always start on the display
             _ => Mode::Display,
         };
         Self {
             mode,
+            #[cfg(windows)]
+            private_source: None,
             sources: None,
             sources_at: None,
             display: None,
@@ -390,7 +410,7 @@ impl Recorder {
         }
         // Only look at audio inputs once the microphone is wanted: enumerating them can trigger
         // the system's microphone permission prompt.
-        if prefs.microphone && !self.mics_loaded {
+        if !self.mode.is_private() && prefs.microphone && !self.mics_loaded {
             self.mics_loaded = true; // set again by the probe
             let (tx, ctx) = (self.probe_tx.clone(), self.ctx.clone());
             std::thread::spawn(move || {
@@ -409,7 +429,15 @@ impl Recorder {
             (Mode::Camera, false) => screencraft_capture::camera::CamPreset::TalkingHead,
             _ => screencraft_capture::camera::CamPreset::Bubble,
         };
-        self.live.sync(prefs, self.phase, self.parked, preset);
+        if self.mode.is_private() {
+            let mut isolated = prefs.clone();
+            isolated.camera = false;
+            isolated.microphone = false;
+            isolated.system_audio = false;
+            self.live.sync(&isolated, self.phase, true, preset);
+        } else {
+            self.live.sync(prefs, self.phase, self.parked, preset);
+        }
         if let Some(e) = self.live.take_error() {
             self.show_error(e);
         }
@@ -437,6 +465,9 @@ impl Recorder {
         let displays = self.displays();
         let display_id = self.display.or_else(|| displays.iter().find(|d| d.is_main).map(|d| d.id)).or_else(|| displays.first().map(|d| d.id));
         Ok(match self.mode {
+            #[cfg(windows)]
+            Mode::PrivateDesktop => Target::PrivateDesktop(self.private_source.clone()
+                .ok_or("Connect a private desktop publisher in Window first")?),
             Mode::Display => Target::Display(display_id),
             Mode::Window => Target::Window(self.window.ok_or("choose a window to record")?),
             Mode::Area => Target::Area { display: display_id, rect: self.area.ok_or("draw the area to record")? },
@@ -453,6 +484,8 @@ impl Recorder {
     pub fn build_options(&self, prefs: &Prefs, live: bool) -> Result<RecordOptions, String> {
         let stamp = timestamp();
         let target = self.capture_target(prefs)?;
+        let local = !target.private_desktop();
+        if !local { screencraft_capture::screen_geometry(&self.preview_request(prefs)?)?; }
         let package = if live {
             Package::open(PathBuf::new())
         } else {
@@ -462,10 +495,10 @@ impl Recorder {
             target,
             fps: prefs.fps,
             max_long_side: if prefs.max_long_side == 0 { None } else { Some(prefs.max_long_side) },
-            system_audio: prefs.system_audio,
-            microphone: prefs.microphone,
-            microphone_id: prefs.microphone_id.clone(),
-            camera: if prefs.camera { Some(screencraft_engine::CameraSpec { id: prefs.camera_id.clone(), hub: self.live.camera_source() }) } else { None },
+            system_audio: local && prefs.system_audio,
+            microphone: local && prefs.microphone,
+            microphone_id: if local { prefs.microphone_id.clone() } else { None },
+            camera: if local && prefs.camera { Some(screencraft_engine::CameraSpec { id: prefs.camera_id.clone(), hub: self.live.camera_source() }) } else { None },
             output: package,
             bitrate_kbps: None,
             hardware: HwPreference::Auto,
@@ -643,7 +676,15 @@ impl Recorder {
     pub fn apply(&mut self, action: MenuAction, prefs: &mut Prefs) -> Action {
         match action {
             MenuAction::None => {}
+            #[cfg(windows)]
+            MenuAction::PrivateDesktop => {
+                self.mode = Mode::PrivateDesktop;
+                prefs.mode = self.mode.name().into();
+                prefs.save();
+                return Action::PrivateDesktop;
+            }
             MenuAction::PickWindow(id, title) => {
+                self.mode = Mode::Window;
                 self.window = Some(id);
                 self.window_title = title;
             }
@@ -712,6 +753,9 @@ impl Recorder {
 
         match self.phase {
             Phase::Idle | Phase::Starting => {
+                // Capture has already been dispatched. Keep the chosen source
+                // stable until the controller returns its startup result.
+                if self.phase == Phase::Starting { ui.disable(); }
                 let a = self.draw_idle(ui, bar, prefs);
                 if !matches!(a, Action::None) {
                     action = a;
@@ -755,6 +799,8 @@ impl Recorder {
             (Phase::Recording | Phase::Confirm, _) if self.agent_stream && self.streaming => "Live stream via MCP",
             (Phase::Recording | Phase::Confirm, _) if self.agent_stream => "Connecting stream via MCP",
             (Phase::Finishing, _) if self.stream_only => "Stopping live stream",
+            (Phase::Countdown | Phase::Starting, _) if self.mode.is_private() => "MCP is starting a private desktop capture",
+            (Phase::Recording | Phase::Confirm, _) if self.mode.is_private() => "Private desktop via MCP",
             (Phase::Countdown | Phase::Starting, false) => "An agent is starting a screen recording via MCP",
             (Phase::Countdown | Phase::Starting, true) => "An agent is starting a camera recording via MCP",
             (Phase::Finishing, false) => "Saving screen recording via MCP",
@@ -889,7 +935,7 @@ impl Recorder {
         let mut action = Action::None;
         let cy = bar.min.y + BAR_H / 2.0;
         let mut x = bar.min.x + 12.0;
-        let loading = self.live.any_loading(prefs);
+        let loading = !self.mode.is_private() && self.live.any_loading(prefs);
         // close
         let close_center = if cfg!(windows) {
             Pos2::new(bar.right() - 12.0 - 15.0, bar.top() + 4.0 + 15.0)
@@ -936,7 +982,7 @@ impl Recorder {
         for (i, (m, label, icon)) in modes.iter().enumerate() {
             let r = Rect::from_min_size(Pos2::new(mx, seg_y), Vec2::new(widths[i], 34.0));
             let resp = ui.interact(r, ui.id().with(("mode", i)), Sense::click());
-            let on = self.mode == *m;
+            let on = self.mode == *m || (self.mode.is_private() && *m == Mode::Window);
             let last = modes.len() - 1;
             let cr = CornerRadius { nw: if i == 0 { 9 } else { 0 }, sw: if i == 0 { 9 } else { 0 }, ne: if i == last { 9 } else { 0 }, se: if i == last { 9 } else { 0 } };
             if on {
@@ -964,34 +1010,48 @@ impl Recorder {
         sep(ui, &mut x);
 
         // ---- inputs group
-        group_caption(ui, x, "Inputs");
-        let oy = seg_y;
-        let cam_label = if prefs.camera { if prefs.camera_label.is_empty() { "Camera".to_string() } else { prefs.camera_label.clone() } } else { "No camera".to_string() };
-        let mic_label = if prefs.microphone { if prefs.microphone_name.is_empty() { "Microphone".to_string() } else { prefs.microphone_name.clone() } } else { "No microphone".to_string() };
-        let sys_label = if prefs.system_audio { "System audio" } else { "No system audio" };
-        let (mic_level, sys_level) = self.live.levels();
-        let cam_tex = self.live.camera_texture();
         let left0 = ui.max_rect().min.x;
-        let opts: [(&str, String, bool, MenuKind, f32, bool, Option<egui::TextureId>); 3] = [
-            ("camera", cam_label, prefs.camera, MenuKind::Camera, 0.0, self.live.loading(crate::live::Input::Camera, prefs), cam_tex),
-            ("mic", mic_label, prefs.microphone, MenuKind::Mic, mic_level, self.live.loading(crate::live::Input::Mic, prefs), None),
-            ("audio", sys_label.to_string(), prefs.system_audio, MenuKind::Sys, sys_level, self.live.loading(crate::live::Input::Sys, prefs), None),
-        ];
-        let mut toggled: Option<(MenuKind, f32)> = None;
-        for (icon, label, on, kind, level, is_loading, tex) in opts {
-            // nothing plays "on the computer" in a talking-head video
-            if self.mode == Mode::Camera && kind == MenuKind::Sys {
-                continue;
+        let oy = seg_y;
+        if self.mode.is_private() {
+            #[cfg(windows)]
+            {
+                group_caption(ui, x, "Private desktop  ·  video only");
+                let label = self.private_source.as_ref().map(|s| {
+                    let (w,h) = s.size();
+                    format!("Private desktop  ·  {w} × {h}")
+                }).unwrap_or_else(|| "Connect private desktop…".to_string());
+                let (r, resp) = opt_button_chev(ui, Pos2::new(x, oy), "window", &label, 282.0);
+                if resp.clicked() { action = Action::PrivateDesktop; }
+                x += r.width() + 10.0;
             }
-            let (r, resp) = opt_button(ui, Pos2::new(x, oy), icon, &label, on, 108.0, level, is_loading, tex);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !is_loading {
-                toggled = Some((kind, (r.min.x - left0).clamp(8.0, BAR_W - 320.0)));
+        } else {
+            group_caption(ui, x, "Inputs");
+            let cam_label = if prefs.camera { if prefs.camera_label.is_empty() { "Camera".to_string() } else { prefs.camera_label.clone() } } else { "No camera".to_string() };
+            let mic_label = if prefs.microphone { if prefs.microphone_name.is_empty() { "Microphone".to_string() } else { prefs.microphone_name.clone() } } else { "No microphone".to_string() };
+            let sys_label = if prefs.system_audio { "System audio" } else { "No system audio" };
+            let (mic_level, sys_level) = self.live.levels();
+            let cam_tex = self.live.camera_texture();
+            let opts: [(&str, String, bool, MenuKind, f32, bool, Option<egui::TextureId>); 3] = [
+                ("camera", cam_label, prefs.camera, MenuKind::Camera, 0.0, self.live.loading(crate::live::Input::Camera, prefs), cam_tex),
+                ("mic", mic_label, prefs.microphone, MenuKind::Mic, mic_level, self.live.loading(crate::live::Input::Mic, prefs), None),
+                ("audio", sys_label.to_string(), prefs.system_audio, MenuKind::Sys, sys_level, self.live.loading(crate::live::Input::Sys, prefs), None),
+            ];
+            let mut toggled: Option<(MenuKind, f32)> = None;
+            for (icon, label, on, kind, level, is_loading, tex) in opts {
+                // nothing plays "on the computer" in a talking-head video
+                if self.mode == Mode::Camera && kind == MenuKind::Sys {
+                    continue;
+                }
+                let (r, resp) = opt_button(ui, Pos2::new(x, oy), icon, &label, on, 108.0, level, is_loading, tex);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !is_loading {
+                    toggled = Some((kind, (r.min.x - left0).clamp(8.0, BAR_W - 320.0)));
+                }
+                x += r.width() + 6.0;
             }
-            x += r.width() + 6.0;
-        }
-        x += 4.0;
-        if let Some((kind, left)) = toggled {
-            self.click_input(kind, left, prefs);
+            x += 4.0;
+            if let Some((kind, left)) = toggled {
+                self.click_input(kind, left, prefs);
+            }
         }
         sep(ui, &mut x);
 
@@ -1078,10 +1138,17 @@ impl Recorder {
 
     fn choose_mode(&mut self, m: Mode, left: f32, prefs: &mut Prefs) -> Action {
         self.close_menu();
-        self.mode = m;
-        prefs.mode = m.name().into();
+        // Opening the menu alone must never re-enable display capture.
+        if !(self.mode.is_private() && m == Mode::Window) {
+            self.mode = m;
+            #[cfg(windows)]
+            if !m.is_private() { self.private_source = None; }
+        }
+        prefs.mode = self.mode.name().into();
         prefs.save();
         match m {
+            #[cfg(windows)]
+            Mode::PrivateDesktop => Action::PrivateDesktop,
             Mode::Display => {
                 let ds = self.displays().to_vec();
                 if ds.len() > 1 {
@@ -1099,11 +1166,16 @@ impl Recorder {
             }
             Mode::Window => {
                 let mut items = vec![MenuItem::Header("Windows".into())];
+                #[cfg(windows)]
+                items.push(MenuItem::Item {
+                    label: "Private desktop…".into(), sub: "Win32".into(),
+                    checked: self.mode.is_private(), action: MenuAction::PrivateDesktop,
+                });
                 for w in self.windows() {
                     items.push(MenuItem::Item {
                         label: format!("{}{}", w.app, if w.title.is_empty() { String::new() } else { format!(" — {}", w.title) }),
                         sub: format!("{} × {}", w.width.round() as i64, w.height.round() as i64),
-                        checked: self.window == Some(w.id),
+                        checked: !self.mode.is_private() && self.window == Some(w.id),
                         action: MenuAction::PickWindow(w.id, if w.title.is_empty() { w.app.clone() } else { w.title.clone() }),
                     });
                 }
@@ -1255,7 +1327,7 @@ impl Recorder {
         let cy = bar.center().y;
         let mut x = bar.min.x + 12.0;
         let finishing = self.phase == Phase::Finishing;
-        if let Some(tex) = self.live.camera_texture().filter(|_| !finishing) {
+        if let Some(tex) = self.live.camera_texture().filter(|_| !finishing && !self.mode.is_private()) {
             let r = Rect::from_min_size(Pos2::new(x, cy - 17.0), Vec2::splat(34.0));
             ui.painter().image(tex, r, Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0)), Color32::WHITE);
             x += 34.0 + 14.0;
@@ -1274,7 +1346,9 @@ impl Recorder {
         ui.painter().galley(Pos2::new(x, cy - g.size().y / 2.0), g, TEXT);
         x += w + 14.0;
         if !finishing {
-            if let Some(s) = &self.stats {
+            if self.mode.is_private() {
+                ui.painter().text(Pos2::new(x, cy), Align2::LEFT_CENTER, "Private", kit::font(13.0), TEXT);
+            } else if let Some(s) = &self.stats {
                 for (lvl, tip) in [(s.mic_peak(), "Microphone"), (s.system_peak(), "System audio")] {
                     let r = Rect::from_min_size(Pos2::new(x, cy - 2.5), Vec2::new(34.0, 5.0));
                     ui.painter().rect_filled(r, CornerRadius::same(3), Color32::from_white_alpha(36));
@@ -1386,6 +1460,10 @@ mod mcp_indicator_tests {
         let mut recorder = Recorder::new(&ctx, &prefs);
         recorder.show_error("unrelated device warning");
         for (phase, mode, text) in [
+            #[cfg(windows)]
+            (Phase::Countdown, Mode::PrivateDesktop, "MCP is starting a private desktop capture"),
+            #[cfg(windows)]
+            (Phase::Recording, Mode::PrivateDesktop, "Private desktop via MCP"),
             (Phase::Countdown, Mode::Display, "An agent is starting a screen recording via MCP"),
             (Phase::Countdown, Mode::Camera, "An agent is starting a camera recording via MCP"),
             (Phase::Starting, Mode::Camera, "An agent is starting a camera recording via MCP"),
@@ -1521,6 +1599,10 @@ mod mcp_indicator_tests {
         use egui::accesskit::{Role, Toggled};
 
         for (width, phase, mode, allowed) in [
+            #[cfg(windows)]
+            (1440.0, Phase::Idle, Mode::PrivateDesktop, false),
+            #[cfg(windows)]
+            (1120.0, Phase::Idle, Mode::PrivateDesktop, true),
             (1440.0, Phase::Idle, Mode::Display, false),
             (1440.0, Phase::Idle, Mode::Display, true),
             (1120.0, Phase::Idle, Mode::Display, false),

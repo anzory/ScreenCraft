@@ -56,9 +56,12 @@ impl App {
 
     fn stream_setup(&self) -> StreamSetup {
         let selected = self.selected_profile();
+        let agent_allowed = self.streams.authorized.as_ref() == Some(&selected);
+        #[cfg(windows)]
+        let agent_allowed = agent_allowed && (!self.rec.mode.is_private() || self.private.allowed);
         StreamSetup {
             profiles: self.prefs.stream_profiles.clone(),
-            agent_allowed: self.streams.authorized.as_ref() == Some(&selected),
+            agent_allowed,
             selected,
             runtime_available: runtime().is_some(),
             capture: self.rec.capture_setup(&self.prefs),
@@ -117,8 +120,8 @@ impl App {
             state: "starting".into(),
             profile: Some(selected.name),
             stream_id: Some(uuid::Uuid::new_v4().to_string()),
-            microphone_percent: 100,
-            system_percent: 100,
+            microphone_percent: if self.rec.mode.is_private() { 0 } else { 100 },
+            system_percent: if self.rec.mode.is_private() { 0 } else { 100 },
             ..Default::default()
         };
         if !idle {
@@ -178,7 +181,7 @@ impl App {
                 Ok(Some((first, feed, info))) => {
                     self.streams.pending = None;
                     let profile = self.selected_profile();
-                    let screen = self.rec.mode != Mode::Camera;
+                    let screen = self.rec.mode != Mode::Camera && !self.rec.mode.is_private();
                     let overlay = crate::overlay::Overlay::new(
                         &info,
                         screen && profile.cursor,
@@ -211,6 +214,9 @@ impl App {
     }
 
     fn gains(&mut self, mic: u8, system: u8) -> Result<StreamStatus, String> {
+        if self.rec.mode.is_private() {
+            return Err("Private desktop capture has no local audio".into());
+        }
         if mic > 100 || system > 100 {
             return Err("Use gains from 0 to 100".into());
         }
@@ -360,7 +366,7 @@ impl App {
                                 ui.ctx().copy_text(url.clone());
                             }
                         }
-                        if !matches!(profile.mode, StreamMode::Mjpeg | StreamMode::VirtualCamera) {
+                        if !self.rec.mode.is_private() && !matches!(profile.mode, StreamMode::Mjpeg | StreamMode::VirtualCamera) {
                             ui.add(egui::Slider::new(&mut mic, 0..=100).text("Microphone %"));
                             ui.add(egui::Slider::new(&mut system, 0..=100).text("System %"));
                         }
@@ -400,7 +406,7 @@ impl App {
                             egui::Slider::new(&mut profile.max_side, 320..=3840).text("Max side (px)"),
                         );
                         ui.add(egui::Slider::new(&mut profile.fps, 1..=60).text("FPS limit"));
-                        if self.rec.mode != Mode::Camera {
+                        if self.rec.mode != Mode::Camera && !self.rec.mode.is_private() {
                             ui.horizontal_wrapped(|ui| {
                                 #[cfg(windows)]
                                 {
@@ -458,7 +464,11 @@ impl App {
                             "Allow MCP streaming with this profile until exit",
                         )
                         .changed();
-                    ui.label("Uses the recorder’s selected source and inputs. Window capture on Windows includes overlapping windows.");
+                    if self.rec.mode.is_private() {
+                        ui.label("Private desktop · video only. Local camera, audio and cursor overlays are disabled.");
+                    } else {
+                        ui.label("Uses the recorder’s selected source and inputs. Window capture on Windows includes overlapping windows.");
+                    }
                 });
             });
             close = ui.ctx().input(|i| i.viewport().close_requested());
