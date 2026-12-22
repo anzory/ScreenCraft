@@ -122,7 +122,7 @@ impl Controller {
                                 let result = current.as_mut().ok_or_else(|| "No recording in progress".to_owned())
                                     .and_then(|rec| rec.add_marker(params.label.clone()));
                                 let _ = send.send(match result {
-                                    Ok(timestamp_ms) => Reply::Marker(MarkerResult { recording_id: params.recording_id, label: params.label, timestamp_ms }),
+                                    Ok(timestamp_ms) => Reply::Marker(MarkerResult { recording_id: params.recording_id, label: params.label, timestamp_ms, screenshot: None, screenshot_error: None }),
                                     Err(e) => Reply::Error(e),
                                 });
                             }

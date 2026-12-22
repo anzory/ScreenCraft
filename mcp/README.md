@@ -58,7 +58,8 @@ the available tools change, including when you open or restart ScreenCraft.
 | `set_capture_area(display_id, x, y, width, height)` | Selects Area mode while idle and returns the selected rectangle. The recorder previews it before capture. |
 | `start_recording()` | Waits for the countdown and first captured frame, then returns `recording_id`. Repeated starts share the active session. |
 | `get_recording_status()` | Returns `state`, `recording_id` and `duration_ms`. States are `idle`, `countdown`, `starting`, `recording` and `finishing`. |
-| `add_marker(recording_id, label)` | Saves a named instant in the active recording. Returns its source-video `timestamp_ms` measured from the first captured frame. |
+| `export_marker_screenshots(project_path?, marker_indices?, offset_ms?, format?)` | Saves frames from an open project and a JSON manifest. Windows and macOS. |
+| `add_marker(recording_id, label, screenshot?)` | Saves a named instant in the active recording. Returns its source-video `timestamp_ms` measured from the first captured frame. |
 | `stop_recording(recording_id)` | Waits for the project to be saved and returns its absolute `project_path` and the playable `screen_path` (`screen.mp4`). |
 
 On Windows and macOS, call `list_displays()` and use a returned ID. For example, if
@@ -87,6 +88,15 @@ capture resolution, with its own `frame_ms`. Editor effects and cursor overlays 
 On Windows window capture uses the visible monitor rectangle, so keep other windows clear.
 
 The preview uses the same capture backend, selected source and output size limit as recording. The longest side of the returned image is at most 800 pixels. It opens no audio streams and saves no package. The returned picture can contain the visible contents of the selected window or area.
+
+Pass `screenshot: true` to `add_marker` to save a PNG immediately. Check the returned
+`screenshot` and `screenshot_error` before retrying. If file writing fails the marker still exists.
+For existing recordings open the saved project and call `export_marker_screenshots` with
+`{}` or e.g. `{"marker_indices":[0,2],"offset_ms":-100,"format":"webp"}`.
+Supply the absolute `project_path` if several are open. This uses the decoded original video,
+before edits. Indices start at zero. Times are clamped to the first and last samples. Each
+export creates a unique sibling directory with numbered images and a manifest of labels,
+requested times, frame indices and actual sample timestamps.
 
 Call `add_marker` when an event becomes visible, using the ID from `start_recording`. Each call adds one marker. The saved package keeps them in `project.json` under `markers` as `{ "timestampMs": 1234, "label": "Menu opened" }`. Cuts and playback speed changes preserve the original source times.
 

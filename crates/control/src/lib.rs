@@ -10,6 +10,8 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
+mod marker_export;
+pub use marker_export::*;
 mod stills;
 pub use stills::*;
 mod guided;
@@ -32,6 +34,7 @@ pub enum Request {
     GetCaptureSetup,
     PreviewCapture,
     TakeScreenshot(ScreenshotParams),
+    ExportMarkerScreenshots(ExportMarkerParams),
     ListDisplays(ListDisplaysParams),
     SetCaptureArea(CaptureArea),
     ExportGuidedVariants(GuidedExportParams),
@@ -89,6 +92,9 @@ pub struct MarkerParams {
     pub recording_id: String,
     /// Nonempty label, up to 256 characters.
     pub label: String,
+    /// Save a lossless still of the current source alongside the marker.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screenshot: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -98,6 +104,11 @@ pub struct MarkerResult {
     pub label: String,
     /// Milliseconds since the first video frame.
     pub timestamp_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshot: Option<SavedStill>,
+    /// A failed screenshot does not roll back an already created marker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshot_error: Option<String>,
 }
 
 /// A rectangle in physical pixels relative to the selected display's top-left corner.
@@ -175,6 +186,7 @@ impl ControlCapabilities {
             tools.extend(CAPTURE_AREA_TOOLS.map(String::from));
             tools.push("preview_capture".into());
             tools.push("take_screenshot".into());
+            tools.push("export_marker_screenshots".into());
             tools.push(GUIDED_EXPORT_TOOL.into());
         }
         Self {
@@ -203,6 +215,7 @@ pub enum Reply {
     Setup(CaptureSetup),
     Preview(CapturePreview),
     Screenshot(ScreenshotResult),
+    MarkerExport(MarkerExportResult),
     Marker(MarkerResult),
     Displays(DisplayList),
     CaptureArea(CaptureArea),
@@ -288,6 +301,7 @@ enum ClientReply<T> {
     Setup(T),
     Preview(T),
     Screenshot(T),
+    MarkerExport(T),
     Marker(T),
     Displays(T),
     CaptureArea(T),
@@ -316,7 +330,7 @@ pub async fn request<T: DeserializeOwned>(request: &Request) -> io::Result<T> {
         })??;
     let data = read_frame(&mut BufReader::new(stream.take(MAX_FRAME + 1))).await?;
     match serde_json::from_slice::<ClientReply<T>>(&data)? {
-        ClientReply::Ok(data) | ClientReply::Screenshot(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
+        ClientReply::Ok(data) | ClientReply::MarkerExport(data) | ClientReply::Screenshot(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
             Ok(data)
         }
         ClientReply::Error(error) => Err(io::Error::other(error)),

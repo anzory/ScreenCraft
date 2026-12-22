@@ -561,6 +561,7 @@ impl App {
         }
         let reply = match request {
             Request::GetCaptureSetup => Reply::Setup(self.rec.capture_setup(&self.prefs)),
+            Request::ExportMarkerScreenshots(params) => return self.export_markers(params, send),
             Request::TakeScreenshot(params) => return self.screenshot(ctx, params, Some(send)),
             Request::PreviewCapture => {
                 if !cfg!(any(windows, target_os = "macos")) {
@@ -611,6 +612,7 @@ impl App {
                 Phase::Finishing => Reply::Error("ScreenCraft is finishing the current recording".into()),
             },
             Request::AddMarker(params) => match self.sessions.validate_marker(self.rec.phase, &params.recording_id, &params.label) {
+                Ok(()) if params.screenshot => return self.mark_and_save(ctx, params, send),
                 Ok(()) => return self.rec.controller.mark(params, send),
                 Err(e) => Reply::Error(e),
             },

@@ -131,9 +131,15 @@ impl VideoSource {
     }
 
     pub fn frame(&mut self, idx: usize) -> Result<Arc<I420>, String> {
-        let idx = idx.min(self.frame_count.saturating_sub(1));
+        self.frame_with_index(idx).map(|(_, frame)| frame)
+    }
+
+    /// Return the actual sample index, including any fallback to a preceding picture.
+    pub fn frame_with_index(&mut self, idx: usize) -> Result<(usize, Arc<I420>), String> {
+        if self.frame_count == 0 { return Err("The video has no samples".into()); }
+        let idx = idx.min(self.frame_count - 1);
         if let Some((_, f)) = self.cache.iter().find(|(i, _)| *i == idx) {
-            return Ok(f.clone());
+            return Ok((idx, f.clone()));
         }
         // Continue from the last decoded picture when the target is just ahead of it,
         // otherwise restart at the key frame at or before the target.
@@ -160,14 +166,14 @@ impl VideoSource {
             }
         }
         match result {
-            Some(r) => Ok(r),
+            Some(r) => Ok((idx, r)),
             // The decoder skipped this picture (an encoder-skipped frame): show the previous one.
             None => self
                 .cache
                 .iter()
                 .rev()
                 .find(|(i, _)| *i <= idx)
-                .map(|(_, f)| f.clone())
+                .cloned()
                 .ok_or_else(|| "could not decode a frame".to_string()),
         }
     }

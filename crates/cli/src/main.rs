@@ -185,6 +185,16 @@ impl RecordingServer {
         ]))
     }
 
+    /// Export source video frames for all or selected markers of an open saved project. Returns the new folder and JSON manifest.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn export_marker_screenshots(
+        &self,
+        Parameters(params): Parameters<screencraft_control::ExportMarkerParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<screencraft_control::MarkerExportResult>, String> {
+        run_request("export_marker_screenshots", Request::ExportMarkerScreenshots(params), context).await
+    }
+
     /// Save a full-size PNG or lossless WebP in the ScreenCraft Screenshots folder. During recording uses the latest uncompressed capture frame.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn take_screenshot(
@@ -448,7 +458,8 @@ mod tests {
         assert_eq!(router.get("preview_capture").unwrap().annotations.as_ref().unwrap().read_only_hint, Some(true));
         assert!(router.get("add_marker").unwrap().output_schema.as_ref().unwrap()["properties"].get("timestamp_ms").is_some());
         assert!(router.get("take_screenshot").is_some());
-        assert_eq!(router.list_all().len(), 10);
+        assert!(router.get("export_marker_screenshots").is_some());
+        assert_eq!(router.list_all().len(), 11);
         for name in ["start_recording", "get_recording_status", "stop_recording"] {
             let tool = router.get(name).unwrap();
             let output = tool.output_schema.as_ref().unwrap();
