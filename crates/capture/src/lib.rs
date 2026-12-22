@@ -27,6 +27,8 @@ pub mod monitors;
 mod backend_windows;
 #[cfg(windows)]
 use backend_windows as platform;
+#[cfg(windows)]
+pub use backend_windows::capture_still;
 
 #[cfg(target_os = "linux")]
 mod backend_linux;

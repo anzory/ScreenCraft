@@ -99,6 +99,10 @@ impl Recorder {
 }
 
 pub(crate) fn capture(req: CaptureRequest, hub: Arc<CameraHub>) -> Result<CapturePreview, String> {
+    capture_frame(req, hub).and_then(thumbnail)
+}
+
+pub(crate) fn capture_frame(req: CaptureRequest, hub: Arc<CameraHub>) -> Result<Frame, String> {
     let mut capturer: Box<dyn Capturer> = match req.target {
         Target::Camera { .. } => Box::new(CameraCapturer::new(hub)),
         _ => screencraft_capture::create_capturer(),
@@ -109,13 +113,13 @@ pub(crate) fn capture(req: CaptureRequest, hub: Arc<CameraHub>) -> Result<Captur
     drop(rx);
     capturer.stop();
     match result {
-        Ok(Event::Frame(frame)) => thumbnail(frame),
+        Ok(Event::Frame(frame)) => Ok(frame),
         Ok(Event::Ended(Some(error))) => Err(error),
         _ => Err("The selected source did not deliver a preview frame".into()),
     }
 }
 
-fn thumbnail(frame: Frame) -> Result<CapturePreview, String> {
+pub(crate) fn thumbnail(frame: Frame) -> Result<CapturePreview, String> {
     let (source_width, source_height) = (frame.width, frame.height);
     let mut pixels = image::RgbaImage::from_raw(source_width, source_height, frame.bgra)
         .ok_or("Invalid capture frame dimensions")?;

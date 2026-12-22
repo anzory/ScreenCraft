@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub struct Prefs {
     pub recordings_dir: PathBuf,
     pub fps: u32,
+    pub screenshot_hotkey: String,
     pub max_long_side: u32,
     pub system_audio: bool,
     pub microphone: bool,
@@ -32,6 +33,7 @@ impl Default for Prefs {
         Self {
             recordings_dir: base.join("ScreenCraft"),
             fps: 30,
+            screenshot_hotkey: if cfg!(target_os = "macos") { "Super+Shift+F8" } else { "Control+Shift+F8" }.into(),
             max_long_side: 2560,
             system_audio: true,
             microphone: true,

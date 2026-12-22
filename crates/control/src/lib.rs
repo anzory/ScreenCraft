@@ -10,6 +10,8 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
+mod stills;
+pub use stills::*;
 mod guided;
 pub use guided::*;
 
@@ -29,6 +31,7 @@ pub enum Request {
     },
     GetCaptureSetup,
     PreviewCapture,
+    TakeScreenshot(ScreenshotParams),
     ListDisplays(ListDisplaysParams),
     SetCaptureArea(CaptureArea),
     ExportGuidedVariants(GuidedExportParams),
@@ -171,6 +174,7 @@ impl ControlCapabilities {
         if cfg!(any(windows, target_os = "macos")) {
             tools.extend(CAPTURE_AREA_TOOLS.map(String::from));
             tools.push("preview_capture".into());
+            tools.push("take_screenshot".into());
             tools.push(GUIDED_EXPORT_TOOL.into());
         }
         Self {
@@ -198,6 +202,7 @@ pub enum Reply {
     Ok(Snapshot),
     Setup(CaptureSetup),
     Preview(CapturePreview),
+    Screenshot(ScreenshotResult),
     Marker(MarkerResult),
     Displays(DisplayList),
     CaptureArea(CaptureArea),
@@ -282,6 +287,7 @@ enum ClientReply<T> {
     Ok(T),
     Setup(T),
     Preview(T),
+    Screenshot(T),
     Marker(T),
     Displays(T),
     CaptureArea(T),
@@ -310,7 +316,7 @@ pub async fn request<T: DeserializeOwned>(request: &Request) -> io::Result<T> {
         })??;
     let data = read_frame(&mut BufReader::new(stream.take(MAX_FRAME + 1))).await?;
     match serde_json::from_slice::<ClientReply<T>>(&data)? {
-        ClientReply::Ok(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
+        ClientReply::Ok(data) | ClientReply::Screenshot(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
             Ok(data)
         }
         ClientReply::Error(error) => Err(io::Error::other(error)),

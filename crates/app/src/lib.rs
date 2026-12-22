@@ -5,6 +5,7 @@ pub mod area;
 pub mod compressor;
 mod control_area;
 mod control_preview;
+mod stills;
 pub mod editor;
 pub mod headless;
 mod guided_export;

@@ -172,6 +172,10 @@ impl Duplication {
 }
 
 fn resolve(req: &CaptureRequest) -> Result<(Display, crate::ScreenGeometry), String> {
+    resolve_geometry(req, false)
+}
+
+fn resolve_geometry(req: &CaptureRequest, still: bool) -> Result<(Display, crate::ScreenGeometry), String> {
     // Resolve the display and the capture rectangle in that display's physical pixels.
     let (display, phys_crop): (Display, (i32, i32, i32, i32)) = match &req.target {
         Target::Camera { .. } => return Err("the camera is recorded by the camera capturer".into()),
@@ -206,7 +210,7 @@ fn resolve(req: &CaptureRequest) -> Result<(Display, crate::ScreenGeometry), Str
         return Err("The selected source has no visible capture area on this display".into());
     }
     // An area can contain an odd number of pixels. Only the encoder needs even dimensions.
-    let (cw, ch) = if matches!(req.target, Target::Area { .. }) { (cw as u32, ch as u32) } else { ((cw & !1) as u32, (ch & !1) as u32) };
+    let (cw, ch) = if still || matches!(req.target, Target::Area { .. }) { (cw as u32, ch as u32) } else { ((cw & !1) as u32, (ch & !1) as u32) };
     let scale = match req.max_long_side {
         Some(m) if m > 0 => (m as f64 / cw.max(ch) as f64).min(1.0),
         _ => 1.0,
@@ -218,6 +222,24 @@ fn resolve(req: &CaptureRequest) -> Result<(Display, crate::ScreenGeometry), Str
         bounds, display_id: Some(display.id), scale: display.scale, output: (out_w, out_h),
         physical_area: Some((ox as u32, oy as u32, cw, ch)),
     }))
+}
+
+/// A still uses the exact selected pixels, including odd widths and heights.
+pub fn capture_still(req: &CaptureRequest) -> Result<Frame, String> {
+    let (display, geometry) = resolve_geometry(req, true)?;
+    let crop = geometry.physical_area.ok_or("Missing source rectangle")?;
+    let mut dup = Duplication::new(&display)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Some((w, h, stride, data)) = dup.next(100).map_err(|e| e.to_string())? {
+            if crop.0 + crop.2 > w || crop.1 + crop.3 > h {
+                return Err("The display changed during capture".into());
+            }
+            let bgra = crop_scale(&data, stride, crop, (crop.2, crop.3));
+            return Ok(Frame { width: crop.2, height: crop.3, bgra, pts_ns: 0 });
+        }
+    }
+    Err("Timed out waiting for a desktop frame".into())
 }
 
 pub fn screen_geometry(req: &CaptureRequest) -> Result<crate::ScreenGeometry, String> {

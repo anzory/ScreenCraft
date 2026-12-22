@@ -10,12 +10,12 @@
 //! Everything is stamped on one `Clock`; time zero is the first video frame.
 
 use crate::package::Package;
-use crossbeam_channel::{select, unbounded, Receiver, Sender};
+use crossbeam_channel::{bounded, select, unbounded, Receiver, Sender, TrySendError};
 use screencraft_audio::{AudioBlock, AudioCapture, CaptureConfig, Clock, Source, StreamAligner};
 use screencraft_capture::cfr::Cfr;
 use screencraft_capture::input::InputTracker;
 use screencraft_capture::pixels::crop_scale;
-use screencraft_capture::{create_capturer, CameraCapturer, CaptureRequest, Capturer, Event, StartInfo, Target};
+use screencraft_capture::{create_capturer, CameraCapturer, CaptureRequest, Capturer, Event, Frame, StartInfo, Target};
 use screencraft_core::project::{Media, Project, RecordingMarker, Rect};
 use screencraft_encode::color::{default_threads, to_i420, PixelOrder};
 use screencraft_encode::{
@@ -94,6 +94,94 @@ pub struct Finished {
     pub frames: u64,
 }
 
+/// One captured BGRA frame on the recording timeline, shared with the recorder.
+#[derive(Clone)]
+pub struct LiveFrame {
+    pub frame: Arc<Frame>,
+    pub timestamp_ms: f64,
+}
+
+/// Interleaved 48 kHz stereo audio on the recording timeline, independently aligned per source.
+pub struct LiveAudio {
+    pub source: Source,
+    /// Index of the first stereo sample frame relative to the first captured video frame.
+    pub start_frame: u64,
+    pub pcm: Vec<f32>,
+}
+
+/// Best-effort live delivery. Slow consumers may miss frames or audio blocks, as indicated by
+/// their timestamps. Each receiver is bounded and disconnects when the recording ends or another
+/// consumer subscribes.
+pub struct LiveSubscription {
+    pub frames: Receiver<LiveFrame>,
+    pub audio: Receiver<LiveAudio>,
+}
+
+struct LiveSenders {
+    frames: Option<Sender<LiveFrame>>,
+    audio: Option<Sender<LiveAudio>>,
+}
+
+#[derive(Default)]
+struct LiveState {
+    closed: bool,
+    subscriber: Option<LiveSenders>,
+}
+
+#[derive(Default)]
+struct LiveFeed {
+    latest: Mutex<Option<LiveFrame>>,
+    state: Mutex<LiveState>,
+}
+
+impl LiveFeed {
+    fn latest_frame(&self) -> Option<LiveFrame> {
+        self.latest.lock().unwrap().clone()
+    }
+
+    fn subscribe(&self) -> LiveSubscription {
+        let (frame_tx, frames) = bounded(3);
+        let (audio_tx, audio) = bounded(64);
+        let mut state = self.state.lock().unwrap();
+        if !state.closed {
+            state.subscriber = Some(LiveSenders { frames: Some(frame_tx), audio: Some(audio_tx) });
+        }
+        LiveSubscription { frames, audio }
+    }
+
+    fn publish_frame(&self, frame: Frame, origin_ns: u64) -> LiveFrame {
+        let timestamp_ms = frame.pts_ns.saturating_sub(origin_ns) as f64 / 1e6;
+        let live = LiveFrame { frame: Arc::new(frame), timestamp_ms };
+        *self.latest.lock().unwrap() = Some(live.clone());
+        let Ok(mut state) = self.state.try_lock() else { return live };
+        let Some(subscriber) = &mut state.subscriber else { return live };
+        if let Some(tx) = &subscriber.frames {
+            if let Err(TrySendError::Disconnected(_)) = tx.try_send(live.clone()) {
+                subscriber.frames = None;
+            }
+        }
+        live
+    }
+
+    fn publish_audio(&self, source: Source, start_frame: u64, pcm: &[f32]) {
+        let Ok(mut state) = self.state.try_lock() else { return };
+        let Some(subscriber) = &mut state.subscriber else { return };
+        let Some(tx) = &subscriber.audio else { return };
+        if !tx.is_full() {
+            let block = LiveAudio { source, start_frame, pcm: pcm.to_vec() };
+            if let Err(TrySendError::Disconnected(_)) = tx.try_send(block) {
+                subscriber.audio = None;
+            }
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        state.subscriber = None;
+    }
+}
+
 enum Ctl {
     Stop { end_ns: u64 },
 }
@@ -112,6 +200,7 @@ pub struct Recording {
     started_unix_ms: f64,
     opts: RecordOptions,
     first_frame: Arc<Mutex<Option<u64>>>,
+    live: Arc<LiveFeed>,
     encoder_name: String,
     markers: Vec<RecordingMarker>,
 }
@@ -271,16 +360,22 @@ impl Recording {
 
         let stats = Arc::new(LiveStats::default());
         let first_frame = Arc::new(Mutex::new(None));
+        let live = Arc::new(LiveFeed::default());
         let stop_time = Arc::new(OnceLock::new());
         let (ctl_tx, ctl_rx) = unbounded::<Ctl>();
         let worker = {
             let (stats, first) = (stats.clone(), first_frame.clone());
             let stop_time = stop_time.clone();
+            let live = live.clone();
             let fps = opts.fps;
             let (cw, ch) = (info.width, info.height);
             std::thread::Builder::new()
                 .name("screencraft-record".into())
-                .spawn(move || worker_loop(cap_rx, audio_rx, ctl_rx, exporter, tracks, fps, (cw, ch), stats, first, stop_time))
+                .spawn(move || {
+                    let result = worker_loop(cap_rx, audio_rx, ctl_rx, exporter, tracks, fps, (cw, ch), stats, first, stop_time, &live);
+                    live.close();
+                    result
+                })
                 .map_err(|e| e.to_string())?
         };
 
@@ -306,6 +401,7 @@ impl Recording {
             started_unix_ms: unix_ms(),
             opts,
             first_frame,
+            live,
             stop_time,
             encoder_name,
             markers: Vec::new(),
@@ -336,6 +432,18 @@ impl Recording {
             Some(t0) => self.clock.now_ns().saturating_sub(t0) as f64 / 1e6,
             None => 0.0,
         }
+    }
+
+    /// Returns the newest captured pixels and their matching recording-relative timestamp.
+    /// Reading does not consume the frame or clone its pixel buffer.
+    pub fn latest_frame(&self) -> Option<LiveFrame> {
+        self.live.latest_frame()
+    }
+
+    /// Subscribe to future captured frames and aligned audio. Replaces the previous consumer,
+    /// if any. Delivery is best-effort; recording continues regardless of consumer speed.
+    pub fn subscribe_live(&self) -> LiveSubscription {
+        self.live.subscribe()
     }
 
     pub fn add_marker(&mut self, label: String) -> Result<u64, String> {
@@ -455,6 +563,7 @@ fn worker_loop(
     stats: Arc<LiveStats>,
     first_frame: Arc<Mutex<Option<u64>>>,
     stop_time: Arc<OnceLock<u64>>,
+    live: &LiveFeed,
 ) -> Result<WorkerResult, String> {
     let threads = default_threads();
     let mut cfr: Cfr<Arc<I420>> = Cfr::new(fps);
@@ -484,8 +593,10 @@ fn worker_loop(
                 aligners.len() - 1
             }
         };
+        let start_frame = aligners[idx].1.frames_emitted();
         let out = aligners[idx].1.push(b.pts_ns, &b.data);
         if !out.is_empty() {
+            live.publish_audio(b.source, start_frame, &out);
             exporter.push_audio(track, out).map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -493,8 +604,11 @@ fn worker_loop(
 
     let mut handle_frame = |cfr: &mut Cfr<Arc<I420>>,
                             origin: &mut Option<u64>,
-                            f: screencraft_capture::Frame|
+                            f: Frame|
      -> Result<(), String> {
+        let pts_ns = f.pts_ns;
+        let captured = live.publish_frame(f, origin.unwrap_or(pts_ns));
+        let f = &captured.frame;
         let (w, h) = (f.width, f.height);
         let yuv = if (w, h) == size {
             to_i420(&f.bgra, w, h, w as usize * 4, PixelOrder::Bgra, threads)
@@ -579,12 +693,88 @@ fn worker_loop(
     // Pad every audio stream to the length of the video.
     let video_end_ns = origin_ns + cfr.slots() * 1_000_000_000 / fps as u64;
     for (src, al) in aligners.iter_mut() {
+        let start_frame = al.frames_emitted();
         let tail = al.finish(video_end_ns);
         if let (Some(t), false) = (track_of(*src), tail.is_empty()) {
+            live.publish_audio(*src, start_frame, &tail);
             exporter.push_audio(t, tail).map_err(|e| e.to_string())?;
         }
     }
     let duration_ms = cfr.slots() as f64 * 1000.0 / fps as f64;
     exporter.finish().map_err(|e| e.to_string())?;
     Ok(WorkerResult { frames: frames_sent, duration_ms, origin_ns })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(pts_ns: u64) -> Frame {
+        Frame { width: 1, height: 1, bgra: vec![1, 2, 3, 255], pts_ns }
+    }
+
+    #[test]
+    fn latest_frame_shares_capture_buffer_and_timestamp() {
+        let live = LiveFeed::default();
+        let subscription = live.subscribe();
+        let origin_ns = 100_000_000;
+        assert!(live.latest_frame().is_none());
+        let first = frame(origin_ns);
+        let pixels = first.bgra.as_ptr();
+        let published = live.publish_frame(first, origin_ns);
+        let latest = live.latest_frame().unwrap();
+        let streamed = subscription.frames.try_recv().unwrap();
+        assert_eq!(latest.timestamp_ms, 0.0);
+        assert_eq!(latest.frame.bgra.as_ptr(), pixels);
+        assert!(Arc::ptr_eq(&published.frame, &latest.frame));
+        assert!(Arc::ptr_eq(&latest.frame, &streamed.frame));
+        live.publish_frame(frame(origin_ns + 12_500_000), origin_ns);
+        let latest = live.latest_frame().unwrap();
+        assert_eq!(latest.timestamp_ms, 12.5);
+        assert_eq!(streamed.timestamp_ms, 0.0);
+    }
+
+    #[test]
+    fn slow_consumer_does_not_limit_latest_frame_or_other_delivery() {
+        let live = LiveFeed::default();
+        let subscription = live.subscribe();
+        for i in 0..100 {
+            live.publish_frame(frame(i * 1_000_000), 0);
+            live.publish_audio(Source::Microphone, i * 48, &[0.2, 0.3]);
+        }
+        assert_eq!(subscription.frames.len(), 3);
+        assert_eq!(subscription.audio.len(), 64);
+        assert_eq!(live.latest_frame().unwrap().timestamp_ms, 99.0);
+        assert_eq!(subscription.frames.try_recv().unwrap().timestamp_ms, 0.0);
+        for i in 0..64 {
+            let block = subscription.audio.try_recv().unwrap();
+            assert_eq!(block.source, Source::Microphone);
+            assert_eq!(block.start_frame, i * 48);
+            assert_eq!(block.pcm, [0.2, 0.3]);
+        }
+        live.publish_audio(Source::System, 100 * 48, &[0.5, 0.5]);
+        assert_eq!(subscription.audio.try_recv().unwrap().start_frame, 100 * 48);
+        live.publish_frame(frame(100_000_000), 0);
+        assert_eq!(subscription.frames.try_iter().last().unwrap().timestamp_ms, 100.0);
+    }
+
+    #[test]
+    fn disconnected_and_replaced_consumers_do_not_interrupt_capture() {
+        let live = LiveFeed::default();
+        let old = live.subscribe();
+        let subscription = live.subscribe();
+        assert!(matches!(old.frames.try_recv(), Err(crossbeam_channel::TryRecvError::Disconnected)));
+        assert!(matches!(old.audio.try_recv(), Err(crossbeam_channel::TryRecvError::Disconnected)));
+        drop(subscription);
+        live.publish_frame(frame(0), 0);
+        live.publish_audio(Source::System, 0, &[0.0, 0.0]);
+        assert!(live.latest_frame().is_some());
+        let new = live.subscribe();
+        live.publish_frame(frame(1_000_000), 0);
+        assert_eq!(new.frames.try_recv().unwrap().timestamp_ms, 1.0);
+        live.close();
+        assert!(matches!(new.frames.try_recv(), Err(crossbeam_channel::TryRecvError::Disconnected)));
+        assert!(matches!(new.audio.try_recv(), Err(crossbeam_channel::TryRecvError::Disconnected)));
+        assert!(matches!(live.subscribe().frames.try_recv(), Err(crossbeam_channel::TryRecvError::Disconnected)));
+    }
 }

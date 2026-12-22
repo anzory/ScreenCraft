@@ -33,6 +33,8 @@ fn set_transparent_window_background(handle: std::num::NonZeroIsize) {
     }
 }
 
+mod screenshots;
+
 struct EditorWin {
     id: ViewportId,
     ed: Box<EditorState>,
@@ -56,6 +58,8 @@ pub struct App {
     render_state: eframe::egui_wgpu::RenderState,
     _hotkeys: Option<GlobalHotKeyManager>,
     hotkey_id: Option<u32>,
+    shot_key: Option<u32>,
+    shot_job: Option<std::thread::JoinHandle<Result<(), String>>>,
     /// Developer hooks: open a package, seek and save a screenshot, then quit.
     shot: Option<Shot>,
     /// `SCREENCRAFT_AUTORECORD=<seconds>`: record the main display, stop, report, quit.
@@ -185,6 +189,10 @@ impl App {
             }
             Err(_) => (None, None),
         };
+        let shot_key = mgr.as_ref().and_then(|m| {
+            let key = prefs.screenshot_hotkey.parse::<HotKey>().ok()?;
+            m.register(key).ok().map(|_| key.id())
+        });
         let mut rec = Recorder::new(ctx, &prefs);
         rec.agent_recording_allowed = Prefs::mcp_allowed();
         rec.permissions = screencraft_capture::permissions();
@@ -205,6 +213,8 @@ impl App {
             render_state,
             _hotkeys: mgr,
             hotkey_id: id,
+            shot_key,
+            shot_job: None,
             autorecord: std::env::var("SCREENCRAFT_AUTORECORD").ok().and_then(|v| v.parse().ok()),
             autorecord_started: false,
             headless: false,
@@ -275,6 +285,7 @@ impl App {
         if self.rec.phase != Phase::Idle {
             return Err("The recorder is busy");
         }
+        if self.shot_busy() { return Err("Wait for the screenshot to finish"); }
         if self.preview_job.as_ref().is_some_and(|job| !job.is_finished()) {
             return Err("Wait for the capture preview to finish");
         }
@@ -427,10 +438,18 @@ impl App {
                 }
             }
         }
-        // Global shortcut.
-        if let Some(id) = self.hotkey_id {
+        if self.shot_job.as_ref().is_some_and(|job| job.is_finished()) {
+            if let Err(e) = self.shot_job.take().unwrap().join().unwrap_or_else(|_| Err("Screenshot worker failed".into())) {
+                self.rec.show_error(e);
+            }
+        }
+        // Global shortcuts.
+        if self._hotkeys.is_some() {
             while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
-                if ev.id == id && ev.state == HotKeyState::Pressed {
+                if ev.state != HotKeyState::Pressed { continue; }
+                if Some(ev.id) == self.shot_key {
+                    self.screenshot(ctx, Default::default(), None);
+                } else if Some(ev.id) == self.hotkey_id {
                     match self.rec.phase {
                         Phase::Idle => { let _ = self.begin_recording(ctx, false); }
                         Phase::Recording => self.finish_recording(ctx, false),
@@ -542,10 +561,11 @@ impl App {
         }
         let reply = match request {
             Request::GetCaptureSetup => Reply::Setup(self.rec.capture_setup(&self.prefs)),
+            Request::TakeScreenshot(params) => return self.screenshot(ctx, params, Some(send)),
             Request::PreviewCapture => {
                 if !cfg!(any(windows, target_os = "macos")) {
                     Reply::Error("The desktop portal selects the source at recording time".into())
-                } else if self.rec.phase != Phase::Idle || self.preview_job.as_ref().is_some_and(|job| !job.is_finished()) {
+                } else if self.rec.phase != Phase::Idle || self.shot_busy() || self.preview_job.as_ref().is_some_and(|job| !job.is_finished()) {
                     Reply::Error("Preview requires an idle recorder".into())
                 } else {
                     match self.rec.preview_request(&self.prefs) {
@@ -607,6 +627,7 @@ impl App {
     fn handle_action(&mut self, ctx: &egui::Context, a: Action) {
         match a {
             Action::None => {}
+            Action::Screenshot => self.screenshot(ctx, Default::default(), None),
             Action::Record => { let _ = self.begin_recording(ctx, false); }
             Action::Stop => self.finish_recording(ctx, false),
             Action::Cancel => self.finish_recording(ctx, true),

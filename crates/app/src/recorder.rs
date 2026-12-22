@@ -27,8 +27,17 @@ const MCP_CONSENT_FOOTER_H: f32 = 34.0;
 const AGENT_CHECKBOX_W: f32 = 156.0;
 const AGENT_CHECKBOX_H: f32 = 23.0;
 // Below this width the Area mode's extra output control can run into Record.
-const IDLE_FOOTER_THRESHOLD: f32 = 1200.0;
+const IDLE_FOOTER_THRESHOLD: f32 = 1250.0;
 const IDLE_FOOTER_H: f32 = 48.0;
+
+fn shot_button(ui: &mut egui::Ui, center: Pos2, size: f32) -> bool {
+    let rect = Rect::from_center_size(center, Vec2::splat(size));
+    let resp = ui.interact(rect, ui.id().with("take-shot"), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Screenshot"));
+    ui.painter().rect_filled(rect, 8.0, Color32::from_white_alpha(if resp.hovered() { 36 } else { 14 }));
+    icons::paint(ui, "still", Rect::from_center_size(center, Vec2::splat(18.0)), TEXT);
+    resp.on_hover_text("Save PNG in Screenshots and copy to clipboard").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
 
 fn idle_height(width: f32) -> f32 {
     if width < IDLE_FOOTER_THRESHOLD { BAR_H + IDLE_FOOTER_H } else { BAR_H }
@@ -64,7 +73,10 @@ impl Mode {
     }
 }
 
+type Inspect = Box<dyn FnOnce(Option<&mut Recording>) + Send>;
+
 enum Cmd {
+    Inspect(Inspect),
     Start(RecordOptions),
     Marker(screencraft_control::MarkerParams, screencraft_control::Responder),
     Stop,
@@ -92,6 +104,7 @@ impl Controller {
                 let mut current: Option<Recording> = None;
                 while let Ok(cmd) = cmd_rx.recv() {
                     match cmd {
+                        Cmd::Inspect(read) => read(current.as_mut()),
                         Cmd::Start(opts) => match Recording::start(opts) {
                             Ok(rec) => {
                                 let info = rec.info().clone();
@@ -125,6 +138,11 @@ impl Controller {
             })
             .expect("controller thread");
         Self { tx, rx }
+    }
+
+    /// Only enqueue quick reads of recording state. Do file/network work off this thread.
+    pub(crate) fn inspect(&self, read: impl FnOnce(Option<&mut Recording>) + Send + 'static) {
+        let _ = self.tx.send(Cmd::Inspect(Box::new(read)));
     }
 
     pub fn start(&self, o: RecordOptions) {
@@ -202,6 +220,7 @@ pub struct Menu {
 /// What the bar asks the application to do.
 pub enum Action {
     None,
+    Screenshot,
     Record,
     Stop,
     Cancel,
@@ -446,7 +465,7 @@ impl Recorder {
         match self.phase {
             Phase::Idle | Phase::Starting => Vec2::new(idle_width, idle_height(idle_width) + menu_h),
             Phase::Countdown => Vec2::new(240.0, 60.0),
-            Phase::Recording | Phase::Finishing => Vec2::new(if camera { 380.0 } else { 340.0 }, 60.0),
+            Phase::Recording | Phase::Finishing => Vec2::new(if camera { 428.0 } else { 388.0 }, 60.0),
             Phase::Confirm => Vec2::new(420.0, 60.0),
         }
     }
@@ -797,6 +816,11 @@ impl Recorder {
             action = change;
         }
 
+        if self.phase == Phase::Recording && panel.width() >= 230.0
+            && shot_button(ui, Pos2::new(panel.right() - 28.0, consent.center().y), 28.0) {
+            action = Action::Screenshot;
+        }
+
         let title_size = if announcement { 18.0 } else { 15.0 };
         let mut galley = ui.painter().layout_no_wrap(title.into(), kit::font(title_size), Color32::WHITE);
         if narrow && galley.size().x > title_right - label_x {
@@ -971,17 +995,20 @@ impl Recorder {
         let right = if cfg!(windows) { close.left() - 12.0 } else { bar.right() - 12.0 };
         let rec_x = right - rec_w;
         let in_footer = bar.height() > BAR_H;
-        let beside_record = rec_x - r.max.x >= AGENT_CHECKBOX_W + 20.0;
+        let beside_record = rec_x - r.max.x >= AGENT_CHECKBOX_W + 64.0;
         let (checkbox, rec_y, rec_h) = if in_footer {
             let row_y = bar.min.y + BAR_H + IDLE_FOOTER_H / 2.0;
-            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 10.0, row_y - AGENT_CHECKBOX_H / 2.0), row_y - 19.0, 38.0)
+            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 52.0, row_y - AGENT_CHECKBOX_H / 2.0), row_y - 19.0, 38.0)
         } else if beside_record {
-            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 10.0, cy - AGENT_CHECKBOX_H / 2.0), cy - 23.0, 46.0)
+            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 52.0, cy - AGENT_CHECKBOX_H / 2.0), cy - 23.0, 46.0)
         } else {
             let top = bar.min.y + 3.0;
             (Pos2::new(right - AGENT_CHECKBOX_W, top), top + AGENT_CHECKBOX_H + 5.0, 36.0)
         };
         let rec = Rect::from_min_size(Pos2::new(rec_x, rec_y), Vec2::new(rec_w, rec_h));
+        if shot_button(ui, Pos2::new(rec.left() - 26.0, rec.center().y), 36.0) {
+            action = Action::Screenshot;
+        }
         if let Some(change) = agent_checkbox(
             ui, Rect::from_min_size(checkbox, Vec2::new(AGENT_CHECKBOX_W, AGENT_CHECKBOX_H)),
             self.agent_recording_allowed,
@@ -1229,6 +1256,9 @@ impl Recorder {
                 action = Action::Stop;
             }
             let trash = Rect::from_min_size(Pos2::new(stop.min.x - 10.0 - 40.0, cy - 20.0), Vec2::splat(40.0));
+            if shot_button(ui, Pos2::new(trash.left() - 28.0, cy), 38.0) {
+                action = Action::Screenshot;
+            }
             let resp = ui.interact(trash, ui.id().with("trash"), Sense::click());
             let hov = resp.hovered();
             ui.painter().rect_filled(trash, CornerRadius::same(9), if hov { alpha(DANGER, 0.16) } else { Color32::TRANSPARENT });
@@ -1333,7 +1363,8 @@ mod mcp_indicator_tests {
             let height = if matches!(phase, Phase::Countdown | Phase::Starting) { 96.0 } else { 52.0 };
             assert_eq!(size, Vec2::new(504.0, height + MCP_CONSENT_FOOTER_H));
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
-            let out = ctx.run_ui(raw, |ui| { let _ = recorder.show(ui, &mut prefs); });
+            let mut out = ctx.run_ui(raw, |ui| { let _ = recorder.show(ui, &mut prefs); });
+            out.textures_delta.clear();
             assert!(recorder.mcp_banner_drawn);
             assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == text)));
             recorder.started_by_mcp = false;
@@ -1360,7 +1391,8 @@ mod mcp_indicator_tests {
         let size = recorder.window_size(1440.0, true);
         let screen = Rect::from_min_size(Pos2::ZERO, size);
         let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let out = ctx.run_ui(input, |ui| { let _ = recorder.show(ui, &mut prefs); });
+        let mut out = ctx.run_ui(input, |ui| { let _ = recorder.show(ui, &mut prefs); });
+        out.textures_delta.clear();
         assert!(recorder.mcp_banner_drawn);
         for label in ["Camera recording via MCP", "Stop"] {
             assert!(out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
@@ -1411,7 +1443,8 @@ mod mcp_indicator_tests {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
                 ..Default::default()
             };
-            let out = ctx.run_ui(input, |ui| { let _ = recorder.show(ui, &mut prefs); });
+            let mut out = ctx.run_ui(input, |ui| { let _ = recorder.show(ui, &mut prefs); });
+            out.textures_delta.clear();
             assert!(recorder.mcp_banner_drawn, "{phase:?}");
             let tree = out.platform_output.accesskit_update.unwrap();
             assert!(tree.nodes.iter().any(|(_, node)| node.role() == Role::Label
@@ -1438,7 +1471,7 @@ mod mcp_indicator_tests {
             let _ = ctx.run_ui(input, |ui| {
                 let action = recorder.show(ui, &mut prefs);
                 assert_eq!(matches!(action, Action::Stop), phase == Phase::Recording);
-            });
+            }).textures_delta.clear();
             assert!(!recorder.mcp_banner_drawn);
         }
     }
@@ -1452,6 +1485,7 @@ mod mcp_indicator_tests {
             (1440.0, Phase::Idle, Mode::Display, true),
             (1120.0, Phase::Idle, Mode::Display, false),
             (1224.0, Phase::Idle, Mode::Area, true),
+            (1440.0, Phase::Idle, Mode::Area, true),
             (1104.0, Phase::Idle, Mode::Area, false),
             (1000.0, Phase::Idle, Mode::Camera, false),
             (400.0, Phase::Recording, Mode::Camera, true),
@@ -1469,10 +1503,12 @@ mod mcp_indicator_tests {
             recorder.agent_recording_allowed = allowed;
             let screen = Rect::from_min_size(Pos2::ZERO, recorder.window_size(width, false));
             let input = |events| egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut shot = None;
             let mut record = None;
             let mut projects = None;
             let mut out = ctx.run_ui(input(vec![]), |ui| {
                 assert!(matches!(recorder.show(ui, &mut prefs), Action::None));
+                shot = ctx.read_response(ui.id().with("take-shot")).map(|r| r.rect);
                 record = ctx.read_response(ui.id().with("rec")).map(|response| response.rect);
                 projects = ctx.read_response(ui.id().with(("optr", "folder"))).map(|response| response.rect);
             });
@@ -1491,9 +1527,10 @@ mod mcp_indicator_tests {
 
             for x in [checkbox.left() + 8.0, checkbox.center().x] {
                 let hover = input(vec![egui::Event::PointerMoved(Pos2::new(x, checkbox.center().y))]);
-                let out = ctx.run_ui(hover, |ui| {
+                let mut out = ctx.run_ui(hover, |ui| {
                     assert!(matches!(recorder.show(ui, &mut prefs), Action::None));
                 });
+                out.textures_delta.clear();
                 assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
             }
 
@@ -1518,8 +1555,12 @@ mod mcp_indicator_tests {
             };
             assert!(matches!(click(checkbox.center()).as_slice(),
                 [Action::SetAgentRecordingAllowed(next)] if *next != allowed));
+            let shot = shot.unwrap();
+            assert!(screen.contains_rect(shot) && !shot.intersects(checkbox));
+            assert!(matches!(click(shot.center()).as_slice(), [Action::Screenshot]));
             if phase == Phase::Idle {
                 let record = record.unwrap();
+                assert!(!shot.intersects(record) && !shot.intersects(projects.unwrap()), "shot {shot:?}, width {width}, projects {projects:?}");
                 let projects = projects.unwrap();
                 assert!(screen.contains_rect(record) && !record.intersects(checkbox));
                 assert!(!projects.intersects(record) && !projects.intersects(checkbox), "width {width}: Projects {projects:?}, Record {record:?}, consent {checkbox:?}");
@@ -1557,7 +1598,7 @@ mod mcp_indicator_tests {
                     if !matches!(clicked, Action::None) {
                         action = clicked;
                     }
-                });
+                }).textures_delta.clear();
             }
             assert_eq!(std::mem::discriminant(&action), std::mem::discriminant(&expected), "{phase:?} at {position:?}");
         }

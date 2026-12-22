@@ -185,6 +185,26 @@ impl RecordingServer {
         ]))
     }
 
+    /// Save a full-size PNG or lossless WebP in the ScreenCraft Screenshots folder. During recording uses the latest uncompressed capture frame.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn take_screenshot(
+        &self,
+        Parameters(params): Parameters<screencraft_control::ScreenshotParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::CallToolResult, String> {
+        use rmcp::model::{CallToolResult, ContentBlock};
+        let Json(shot): Json<screencraft_control::ScreenshotResult> =
+            run_request("take_screenshot", Request::TakeScreenshot(params), context).await?;
+        let data = rmcp::serde_json::json!(shot.saved);
+        let mut content = vec![ContentBlock::text(data.to_string())];
+        if let Some(p) = shot.preview {
+            content.push(ContentBlock::image(p.jpeg_base64, "image/jpeg"));
+        }
+        let mut result = CallToolResult::success(content);
+        result.structured_content = Some(data);
+        Ok(result)
+    }
+
     /// Create editable guided variants from a saved project and render each to H.264 MP4 and a WebP cover.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn export_guided_variants(
@@ -427,7 +447,8 @@ mod tests {
         assert!(router.get("get_capture_setup").unwrap().output_schema.is_some());
         assert_eq!(router.get("preview_capture").unwrap().annotations.as_ref().unwrap().read_only_hint, Some(true));
         assert!(router.get("add_marker").unwrap().output_schema.as_ref().unwrap()["properties"].get("timestamp_ms").is_some());
-        assert_eq!(router.list_all().len(), 9);
+        assert!(router.get("take_screenshot").is_some());
+        assert_eq!(router.list_all().len(), 10);
         for name in ["start_recording", "get_recording_status", "stop_recording"] {
             let tool = router.get(name).unwrap();
             let output = tool.output_schema.as_ref().unwrap();
