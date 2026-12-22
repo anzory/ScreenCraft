@@ -124,6 +124,10 @@ class Win32:
         self.create_dib = api(gdi, "CreateDIBSection", handle, w.HDC, ctypes.POINTER(BITMAPINFOHEADER), w.UINT, ctypes.POINTER(void), handle, w.DWORD)
         self.select_object = api(gdi, "SelectObject", handle, w.HDC, handle)
         self.print_window = api(user, "PrintWindow", w.BOOL, w.HWND, w.HDC, w.UINT)
+        self.desktop_window = api(user, "GetDesktopWindow", w.HWND)
+        self.get_dc = api(user, "GetDC", w.HDC, w.HWND)
+        self.release_dc = api(user, "ReleaseDC", ctypes.c_int, w.HWND, w.HDC)
+        self.get_pixel = api(gdi, "GetPixel", w.DWORD, w.HDC, ctypes.c_int, ctypes.c_int)
         self.gdi_flush = api(gdi, "GdiFlush", w.BOOL)
         self.create_pipe = api(kernel, "CreatePipe", w.BOOL, ctypes.POINTER(handle), ctypes.POINTER(handle), ctypes.POINTER(SECURITY_ATTRIBUTES), w.DWORD)
         self.set_handle_information = api(kernel, "SetHandleInformation", w.BOOL, handle, w.DWORD, w.DWORD)
@@ -204,7 +208,7 @@ def fixture(args):
             win.invalidate(hwnd, None, False)
             win.update_window(hwnd)
             return 0
-        if msg in (WM_PRINT, WM_PRINTCLIENT):
+        if not args.default_paint and msg in (WM_PRINT, WM_PRINTCLIENT):
             draw(wp)
             return 0
         if msg == WM_PAINT:
@@ -292,6 +296,23 @@ def capture(args):
             i = (y * WIDTH + x) * 4
             return (buffer[i + 2], buffer[i + 1], buffer[i])
 
+        def desktop_sentinels():
+            # Only compare two fixed colors on our private desktop. No raw desktop
+            # pixels leave this function, even when the OS returns an unrelated DC.
+            if caller_desktop != args.desktop:
+                return None
+            window = win.desktop_window()
+            screen = win.get_dc(window) if window else None
+            if not screen:
+                return "unavailable"
+            try:
+                pair = [win.get_pixel(screen, x, y) for x, y in ((10, 10), (310, 170))]
+                if 0xFFFFFFFF in pair:
+                    return "unavailable"
+                return "match" if pair == [colorref(SENTINEL)] * 2 else "mismatch"
+            finally:
+                win.release_dc(window, screen)
+
         output = None
         if args.evidence:
             import av
@@ -319,6 +340,7 @@ def capture(args):
                 "elapsed_ms": round(elapsed * 1000, 3),
                 "print_window_ms": round((time.perf_counter() - before) * 1000, 3),
                 "success": ok, "fixture_pixels_valid": valid,
+                "desktop_sentinels": desktop_sentinels(),
                 "sequence": decode_sequence(rgb_at(160, 90)) if valid else None,
             })
             if valid and output:
@@ -442,6 +464,7 @@ def parent(args):
     result = {
         "desktop": name, "station": station, "original_thread_desktop": original,
         "original_input_desktop": input_before, "runs": {},
+        "default_paint": args.default_paint,
     }
     script = os.path.abspath(__file__)
     # A Windows virtual environment uses a launcher whose PID differs from the actual
@@ -452,7 +475,8 @@ def parent(args):
             raise RuntimeError("New desktop identity was not verified")
         fixture_process = Child(
             win,
-            [executable, "-u", script, "--worker", "fixture", "--desktop", name],
+            [executable, "-u", script, "--worker", "fixture", "--desktop", name]
+            + (["--default-paint"] if args.default_paint else []),
             station, name,
         )
         ready = queue.Queue(maxsize=1)
@@ -526,6 +550,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=float, default=3.0, help="sample duration per mode (1–30)")
     parser.add_argument("--fps", type=int, default=30, help="target PrintWindow requests per second (1–120)")
+    parser.add_argument("--default-paint", action="store_true",
+                        help="leave WM_PRINT and WM_PRINTCLIENT to DefWindowProc in the fixture")
     parser.add_argument("--evidence", help="write the verified fixture PNG and MP4 in a new directory (PyAV and NumPy)")
     parser.add_argument("--worker", choices=("fixture", "capture"), help=argparse.SUPPRESS)
     parser.add_argument("--desktop", help=argparse.SUPPRESS)
