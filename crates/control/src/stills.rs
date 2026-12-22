@@ -21,6 +21,9 @@ pub struct ScreenshotParams {
     /// Also return a small JPEG to the caller.
     #[serde(default)]
     pub return_preview: bool,
+    /// Draw the current pointer on Windows screen captures.
+    #[serde(default)]
+    pub include_cursor: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

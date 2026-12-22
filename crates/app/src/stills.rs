@@ -171,6 +171,7 @@ mod tests {
                         filename: Some("example".into()),
                         format,
                         return_preview: true,
+                        include_cursor: false,
                     },
                     Shot {
                         frame: Arc::new(Frame {

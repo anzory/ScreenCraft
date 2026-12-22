@@ -18,7 +18,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub const BAR_W: f32 = 1260.0;
+pub const BAR_W: f32 = 1320.0;
 pub const BAR_H: f32 = 76.0;
 const MCP_PANEL_W: f32 = 504.0;
 const MCP_ANNOUNCEMENT_H: f32 = 96.0;
@@ -27,8 +27,17 @@ const MCP_CONSENT_FOOTER_H: f32 = 34.0;
 const AGENT_CHECKBOX_W: f32 = 156.0;
 const AGENT_CHECKBOX_H: f32 = 23.0;
 // Below this width the Area mode's extra output control can run into Record.
-const IDLE_FOOTER_THRESHOLD: f32 = 1250.0;
+const IDLE_FOOTER_THRESHOLD: f32 = 1310.0;
 const IDLE_FOOTER_H: f32 = 48.0;
+
+fn live_button(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
+    let rect = Rect::from_center_size(center, Vec2::new(54.0, 34.0));
+    let resp = ui.interact(rect, ui.id().with("live"), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Live settings"));
+    ui.painter().rect_filled(rect, 8.0, if active { DANGER } else { Color32::from_white_alpha(if resp.hovered() { 40 } else { 16 }) });
+    ui.painter().text(center, Align2::CENTER_CENTER, if active { "LIVE" } else { "Live…" }, kit::font(13.0), TEXT);
+    resp.on_hover_text("Streaming settings and profiles").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
 
 fn shot_button(ui: &mut egui::Ui, center: Pos2, size: f32) -> bool {
     let rect = Rect::from_center_size(center, Vec2::splat(size));
@@ -77,7 +86,7 @@ type Inspect = Box<dyn FnOnce(Option<&mut Recording>) + Send>;
 
 enum Cmd {
     Inspect(Inspect),
-    Start(RecordOptions),
+    Start(RecordOptions, bool),
     Marker(screencraft_control::MarkerParams, screencraft_control::Responder),
     Stop,
 }
@@ -85,6 +94,7 @@ enum Cmd {
 pub enum Evt {
     Started { stats: Arc<LiveStats>, width: u32, height: u32, encoder: String, started_at: Instant },
     StartFailed(String),
+    StreamEnded,
     Stopped(Result<Finished, String>),
 }
 
@@ -105,7 +115,7 @@ impl Controller {
                 while let Ok(cmd) = cmd_rx.recv() {
                     match cmd {
                         Cmd::Inspect(read) => read(current.as_mut()),
-                        Cmd::Start(opts) => match Recording::start(opts) {
+                        Cmd::Start(opts, live) => match if live { Recording::start_live(opts) } else { Recording::start(opts) } {
                             Ok(rec) => {
                                 let info = rec.info().clone();
                                 let started_at = Instant::now() - Duration::from_secs_f64(rec.elapsed_ms() / 1000.0);
@@ -129,7 +139,12 @@ impl Controller {
                         }
                         Cmd::Stop => {
                             if let Some(rec) = current.take() {
-                                let _ = evt_tx.send(Evt::Stopped(rec.stop()));
+                                if rec.stream_only() {
+                                    drop(rec);
+                                    let _ = evt_tx.send(Evt::StreamEnded);
+                                } else {
+                                    let _ = evt_tx.send(Evt::Stopped(rec.stop()));
+                                }
                             }
                         }
                     }
@@ -145,8 +160,8 @@ impl Controller {
         let _ = self.tx.send(Cmd::Inspect(Box::new(read)));
     }
 
-    pub fn start(&self, o: RecordOptions) {
-        let _ = self.tx.send(Cmd::Start(o));
+    pub fn start(&self, o: RecordOptions, live: bool) {
+        let _ = self.tx.send(Cmd::Start(o, live));
     }
 
     pub fn mark(&self, params: screencraft_control::MarkerParams, send: screencraft_control::Responder) {
@@ -221,6 +236,7 @@ pub struct Menu {
 pub enum Action {
     None,
     Screenshot,
+    Live,
     Record,
     Stop,
     Cancel,
@@ -250,6 +266,9 @@ pub struct Recorder {
     perms_at: Option<Instant>,
     pub phase: Phase,
     pub started_by_mcp: bool,
+    pub streaming: bool,
+    pub agent_stream: bool,
+    pub stream_only: bool,
     pub mcp_banner_drawn: bool,
     pub agent_recording_allowed: bool,
     pub countdown_at: Option<Instant>,
@@ -294,6 +313,9 @@ impl Recorder {
             perms_at: None,
             phase: Phase::Idle,
             started_by_mcp: false,
+            streaming: false,
+            agent_stream: false,
+            stream_only: false,
             mcp_banner_drawn: false,
             agent_recording_allowed: false,
             countdown_at: None,
@@ -428,10 +450,14 @@ impl Recorder {
     }
 
     /// Everything needed to start, from the current selections.
-    pub fn build_options(&self, prefs: &Prefs) -> Result<RecordOptions, String> {
+    pub fn build_options(&self, prefs: &Prefs, live: bool) -> Result<RecordOptions, String> {
         let stamp = timestamp();
         let target = self.capture_target(prefs)?;
-        let package = Package::create_in(&prefs.recordings_dir, &stamp).map_err(|e| format!("cannot create the recording folder: {e}"))?;
+        let package = if live {
+            Package::open(PathBuf::new())
+        } else {
+            Package::create_in(&prefs.recordings_dir, &stamp).map_err(|e| format!("cannot create the recording folder: {e}"))?
+        };
         Ok(RecordOptions {
             target,
             fps: prefs.fps,
@@ -465,7 +491,7 @@ impl Recorder {
         match self.phase {
             Phase::Idle | Phase::Starting => Vec2::new(idle_width, idle_height(idle_width) + menu_h),
             Phase::Countdown => Vec2::new(240.0, 60.0),
-            Phase::Recording | Phase::Finishing => Vec2::new(if camera { 428.0 } else { 388.0 }, 60.0),
+            Phase::Recording | Phase::Finishing => Vec2::new(if camera { 490.0 } else { 450.0 }, 60.0),
             Phase::Confirm => Vec2::new(420.0, 60.0),
         }
     }
@@ -725,6 +751,10 @@ impl Recorder {
         let row_y = if announcement { content_bottom - 26.0 } else { title_y };
         let is_camera = self.mode == Mode::Camera;
         let title = match (self.phase, is_camera) {
+            (Phase::Countdown | Phase::Starting, _) if self.agent_stream => "An agent is starting a live stream via MCP",
+            (Phase::Recording | Phase::Confirm, _) if self.agent_stream && self.streaming => "Live stream via MCP",
+            (Phase::Recording | Phase::Confirm, _) if self.agent_stream => "Connecting stream via MCP",
+            (Phase::Finishing, _) if self.stream_only => "Stopping live stream",
             (Phase::Countdown | Phase::Starting, false) => "An agent is starting a screen recording via MCP",
             (Phase::Countdown | Phase::Starting, true) => "An agent is starting a camera recording via MCP",
             (Phase::Finishing, false) => "Saving screen recording via MCP",
@@ -816,6 +846,10 @@ impl Recorder {
             action = change;
         }
 
+        if self.phase == Phase::Recording && panel.width() >= 300.0
+            && live_button(ui, Pos2::new(panel.right() - 82.0, consent.center().y), self.streaming) {
+            action = Action::Live;
+        }
         if self.phase == Phase::Recording && panel.width() >= 230.0
             && shot_button(ui, Pos2::new(panel.right() - 28.0, consent.center().y), 28.0) {
             action = Action::Screenshot;
@@ -995,17 +1029,20 @@ impl Recorder {
         let right = if cfg!(windows) { close.left() - 12.0 } else { bar.right() - 12.0 };
         let rec_x = right - rec_w;
         let in_footer = bar.height() > BAR_H;
-        let beside_record = rec_x - r.max.x >= AGENT_CHECKBOX_W + 64.0;
+        let beside_record = rec_x - r.max.x >= AGENT_CHECKBOX_W + 122.0;
         let (checkbox, rec_y, rec_h) = if in_footer {
             let row_y = bar.min.y + BAR_H + IDLE_FOOTER_H / 2.0;
-            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 52.0, row_y - AGENT_CHECKBOX_H / 2.0), row_y - 19.0, 38.0)
+            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 112.0, row_y - AGENT_CHECKBOX_H / 2.0), row_y - 19.0, 38.0)
         } else if beside_record {
-            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 52.0, cy - AGENT_CHECKBOX_H / 2.0), cy - 23.0, 46.0)
+            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 112.0, cy - AGENT_CHECKBOX_H / 2.0), cy - 23.0, 46.0)
         } else {
             let top = bar.min.y + 3.0;
             (Pos2::new(right - AGENT_CHECKBOX_W, top), top + AGENT_CHECKBOX_H + 5.0, 36.0)
         };
         let rec = Rect::from_min_size(Pos2::new(rec_x, rec_y), Vec2::new(rec_w, rec_h));
+        if live_button(ui, Pos2::new(rec.left() - 78.0, rec.center().y), false) {
+            action = Action::Live;
+        }
         if shot_button(ui, Pos2::new(rec.left() - 26.0, rec.center().y), 36.0) {
             action = Action::Screenshot;
         }
@@ -1231,7 +1268,7 @@ impl Recorder {
             x += 11.0 + 14.0;
         }
         let secs = (self.elapsed_ms() / 1000.0) as u64;
-        let text = if finishing { "Saving…".to_string() } else { format!("{}:{:02}", secs / 60, secs % 60) };
+        let text = if finishing && self.stream_only { "Stopping…".to_string() } else if finishing { "Saving…".to_string() } else { format!("{}:{:02}", secs / 60, secs % 60) };
         let g = ui.painter().layout_no_wrap(text, kit::font(18.0), TEXT);
         let w = g.size().x;
         ui.painter().galley(Pos2::new(x, cy - g.size().y / 2.0), g, TEXT);
@@ -1256,6 +1293,9 @@ impl Recorder {
                 action = Action::Stop;
             }
             let trash = Rect::from_min_size(Pos2::new(stop.min.x - 10.0 - 40.0, cy - 20.0), Vec2::splat(40.0));
+            if live_button(ui, Pos2::new(trash.left() - 82.0, cy), self.streaming) {
+                action = Action::Live;
+            }
             if shot_button(ui, Pos2::new(trash.left() - 28.0, cy), 38.0) {
                 action = Action::Screenshot;
             }
@@ -1503,11 +1543,13 @@ mod mcp_indicator_tests {
             recorder.agent_recording_allowed = allowed;
             let screen = Rect::from_min_size(Pos2::ZERO, recorder.window_size(width, false));
             let input = |events| egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut live = None;
             let mut shot = None;
             let mut record = None;
             let mut projects = None;
             let mut out = ctx.run_ui(input(vec![]), |ui| {
                 assert!(matches!(recorder.show(ui, &mut prefs), Action::None));
+                live = ctx.read_response(ui.id().with("live")).map(|r| r.rect);
                 shot = ctx.read_response(ui.id().with("take-shot")).map(|r| r.rect);
                 record = ctx.read_response(ui.id().with("rec")).map(|response| response.rect);
                 projects = ctx.read_response(ui.id().with(("optr", "folder"))).map(|response| response.rect);
@@ -1555,13 +1597,17 @@ mod mcp_indicator_tests {
             };
             assert!(matches!(click(checkbox.center()).as_slice(),
                 [Action::SetAgentRecordingAllowed(next)] if *next != allowed));
+            let live = live.unwrap();
             let shot = shot.unwrap();
+            assert!(screen.contains_rect(live) && !live.intersects(checkbox) && !live.intersects(shot), "width {width}, live {live:?}, consent {checkbox:?}");
+            assert!(matches!(click(live.center()).as_slice(), [Action::Live]));
             assert!(screen.contains_rect(shot) && !shot.intersects(checkbox));
             assert!(matches!(click(shot.center()).as_slice(), [Action::Screenshot]));
             if phase == Phase::Idle {
                 let record = record.unwrap();
                 assert!(!shot.intersects(record) && !shot.intersects(projects.unwrap()), "shot {shot:?}, width {width}, projects {projects:?}");
                 let projects = projects.unwrap();
+                assert!(!live.intersects(projects), "width {width}, live {live:?}, projects {projects:?}");
                 assert!(screen.contains_rect(record) && !record.intersects(checkbox));
                 assert!(!projects.intersects(record) && !projects.intersects(checkbox), "width {width}: Projects {projects:?}, Record {record:?}, consent {checkbox:?}");
                 assert!(matches!(click(record.center()).as_slice(), [Action::Record]));

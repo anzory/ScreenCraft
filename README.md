@@ -179,6 +179,12 @@ to **Record** on the recorder bar, or open **Settings** in the editor. The nativ
 uses the normal recorder and shows an MCP indicator with the recording controls.
 See the [Windows, macOS and Linux setup instructions](mcp/README.md).
 
+Use the still camera button or **Ctrl+Shift+F8** to save a screenshot. An MCP client
+can also [save a frame at a marker or export marked frames](mcp/README.md).
+**Live…** shares the current capture with a local viewer or a configured destination,
+with optional simultaneous recording. [Live output setup](streaming/README.md)
+requires an optional Python runtime and separate permission for MCP streaming.
+
 1. Pick **Display / Window / Area**, choose the camera and audio inputs, press **Record** (or the
    shortcut). Press **Stop** in the bar, or use the shortcut again.
 2. The recording opens in the editor with zooms already generated from your clicks and typing.

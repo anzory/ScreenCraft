@@ -52,7 +52,7 @@ the available tools change, including when you open or restart ScreenCraft.
 | Tool | Result |
 | --- | --- |
 | `get_capture_setup()` | Reads the selected mode and inputs, global logical bounds, display-relative physical pixels, scale and expected output dimensions. Unresolved geometry includes a `source_error`. |
-| `take_screenshot(filename?, format?, return_preview?)` | Saves a PNG or lossless WebP, returns its path, pixel dimensions and optional JPEG preview. Windows and macOS. |
+| `take_screenshot(filename?, format?, return_preview?, include_cursor?)` | Saves a PNG or lossless WebP, returns its path, pixel dimensions and optional JPEG preview. Windows and macOS. |
 | `preview_capture()` | Returns a JPEG image of the idle recorder’s selected picture, with native and preview dimensions. Windows and macOS. |
 | `list_displays()` | Lists available displays with `display_id`, `name`, `width`, `height` in physical pixels, and `is_primary`. |
 | `set_capture_area(display_id, x, y, width, height)` | Selects Area mode while idle and returns the selected rectangle. The recorder previews it before capture. |
@@ -84,10 +84,11 @@ to disable it. MCP never changes the clipboard. For example, call `take_screensh
 `{"filename":"before-formatting","format":"png","return_preview":true}`.
 Omit the name to generate a unique one. Existing files are never replaced. Idle shots bypass
 the video size limit. During a recording the latest uncompressed source frame is saved at
-capture resolution, with its own `frame_ms`. Editor effects and cursor overlays are absent.
+capture resolution, with its own `frame_ms`. Editor effects are absent. On Windows,
+`"include_cursor":true` adds the current pointer to a screen shot. It defaults to false.
 On Windows window capture uses the visible monitor rectangle, so keep other windows clear.
 
-The preview uses the same capture backend, selected source and output size limit as recording. The longest side of the returned image is at most 800 pixels. It opens no audio streams and saves no package. The returned picture can contain the visible contents of the selected window or area.
+The separate `preview_capture` tool uses the same capture backend, selected source and output size limit as recording. The longest side of the returned image is at most 800 pixels. It opens no audio streams and saves no package. The returned picture can contain the visible contents of the selected window or area.
 
 Pass `screenshot: true` to `add_marker` to save a PNG immediately. Check the returned
 `screenshot` and `screenshot_error` before retrying. If file writing fails the marker still exists.
@@ -198,3 +199,23 @@ up to four explicit lines, and has an optional key label of up to 24 characters.
 holds and fifteen minutes of playback. The original recording can be up to fifteen minutes.
 Export supports a shorter side of 360–1080 pixels and 24–60 FPS, defaulting to 720 pixels and
 30 FPS. Only one guided export can run at a time.
+
+## Live output
+
+Install the [optional runtime](../streaming/README.md). In addition to recording access, enable
+**Allow MCP streaming with this profile until exit** in **Live…**. The client can only use
+that selected profile. Authorization resets on a profile change or application exit.
+
+| Tool | Purpose |
+| --- | --- |
+| `list_stream_profiles()` | Profiles and selected settings. No destination URLs or keys. |
+| `get_stream_setup()` | Selected source and inputs, runtime presence and profile permission. |
+| `start_stream(profile, record_locally?)` | Begin publishing, optionally creating a recording. Attaches to an active recording. Returns a stream ID and initial state. |
+| `get_stream_status()` | Poll for `live`, `reconnecting`, `failed` or `stopped`. The start response alone does not confirm delivery. |
+| `get_stream_preview(stream_id)` | JPEG preview of the source before live overlays and encoding. |
+| `set_stream_audio(stream_id, microphone_percent, system_percent)` | Set both output gains from 0 to 100. Only already captured inputs can be heard. |
+| `stop_stream(stream_id)` | End the authorized broadcast. Local recording, if any, continues. |
+
+Start the default local profile with `{"profile":"Local","record_locally":true}`.
+Wait for `live`, then use the returned recording ID for markers. Call `stop_stream`
+and `stop_recording` separately. Viewer links are available only in the desktop app.

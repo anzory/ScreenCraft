@@ -199,6 +199,7 @@ pub struct Recording {
     stop_time: Arc<OnceLock<u64>>,
     started_unix_ms: f64,
     opts: RecordOptions,
+    stream_only: bool,
     first_frame: Arc<Mutex<Option<u64>>>,
     live: Arc<LiveFeed>,
     encoder_name: String,
@@ -223,6 +224,17 @@ fn unix_ms() -> f64 {
 impl Recording {
     /// Start capturing. Returns once frames are flowing (or an error explains why not).
     pub fn start(opts: RecordOptions) -> Result<Self, String> {
+        Self::start_mode(opts, false)
+    }
+
+    /// Use the same capture and audio clock without creating a project or logging input.
+    pub fn start_live(opts: RecordOptions) -> Result<Self, String> {
+        Self::start_mode(opts, true)
+    }
+
+    pub fn stream_only(&self) -> bool { self.stream_only }
+
+    fn start_mode(opts: RecordOptions, stream_only: bool) -> Result<Self, String> {
         let capturer: Box<dyn Capturer> = match &opts.target {
             Target::Camera { .. } => {
                 let hub = opts.camera.as_ref().map(|c| c.hub.clone()).ok_or("turn the camera on to record a talking-head video")?;
@@ -230,13 +242,13 @@ impl Recording {
             }
             _ => create_capturer(),
         };
-        Self::start_with(opts, capturer)
+        if stream_only { Self::start_inner(opts, capturer, true) } else { Self::start_with(opts, capturer) }
     }
 
     /// Like `start`, with a caller-supplied capture backend (tests, synthetic sources).
     pub fn start_with(opts: RecordOptions, capturer: Box<dyn Capturer>) -> Result<Self, String> {
         let dir = opts.output.dir.clone();
-        let r = Self::start_inner(opts, capturer);
+        let r = Self::start_inner(opts, capturer, false);
         if r.is_err() {
             // Don't leave an empty package folder behind after a failed start.
             let _ = std::fs::remove_file(dir.join("screen.mp4"));
@@ -245,13 +257,18 @@ impl Recording {
         r
     }
 
-    fn start_inner(mut opts: RecordOptions, mut capturer: Box<dyn Capturer>) -> Result<Self, String> {
+    /// Headless live-only session using a caller-supplied capture backend.
+    pub fn start_live_with(opts: RecordOptions, capturer: Box<dyn Capturer>) -> Result<Self, String> {
+        Self::start_inner(opts, capturer, true)
+    }
+
+    fn start_inner(mut opts: RecordOptions, mut capturer: Box<dyn Capturer>, stream_only: bool) -> Result<Self, String> {
         let camera_only = matches!(opts.target, Target::Camera { .. });
         if camera_only {
             // nothing plays "on the computer" in a talking-head video
             opts.system_audio = false;
         }
-        std::fs::create_dir_all(&opts.output.dir).map_err(|e| e.to_string())?;
+        if !stream_only { std::fs::create_dir_all(&opts.output.dir).map_err(|e| e.to_string())?; }
         let clock = Clock::start();
         let (cap_tx, cap_rx) = crossbeam_channel::bounded::<Event>(24);
         // The capture API wants a std sync sender; bridge it to crossbeam.
@@ -275,7 +292,7 @@ impl Recording {
             system_audio: opts.system_audio,
         };
         // no cursor, clicks or keys to log when the camera is the picture
-        let tracker = (!camera_only).then(|| {
+        let tracker = (!camera_only && !stream_only).then(|| {
             InputTracker::start(match &opts.target {
                 Target::Display(d) => *d,
                 Target::Area { display, .. } => *display,
@@ -347,16 +364,21 @@ impl Recording {
             tracks.mic = Some(audio_cfg.len());
             audio_cfg.push(AudioConfig::default());
         }
-        let screen_path = opts.output.dir.join("screen.mp4");
-        let sink = FileSink::create(&screen_path).map_err(|e| e.to_string())?;
-        let exporter = ThreadedExporter::spawn(
-            ExportSettings { container: Container::Mp4, video: video.clone(), audio: audio_cfg },
-            Box::new(sink),
-        )
-        .map_err(|e| e.to_string())?;
-        let encoder_name = screencraft_encode::create_video_encoder(&video)
-            .map(|e| e.name().to_string())
-            .unwrap_or_else(|_| "H.264".into());
+        let (exporter, encoder_name) = if stream_only {
+            (None, "Live".into())
+        } else {
+            let screen_path = opts.output.dir.join("screen.mp4");
+            let sink = FileSink::create(&screen_path).map_err(|e| e.to_string())?;
+            let exporter = ThreadedExporter::spawn(
+                ExportSettings { container: Container::Mp4, video: video.clone(), audio: audio_cfg },
+                Box::new(sink),
+            )
+            .map_err(|e| e.to_string())?;
+            let encoder_name = screencraft_encode::create_video_encoder(&video)
+                .map(|e| e.name().to_string())
+                .unwrap_or_else(|_| "H.264".into());
+            (Some(exporter), encoder_name)
+        };
 
         let stats = Arc::new(LiveStats::default());
         let first_frame = Arc::new(Mutex::new(None));
@@ -379,7 +401,7 @@ impl Recording {
                 .map_err(|e| e.to_string())?
         };
 
-        let camera = opts.camera.as_ref().filter(|_| !camera_only).and_then(|c| {
+        let camera = opts.camera.as_ref().filter(|_| !camera_only && !stream_only).and_then(|c| {
             match crate::camera_rec::CameraRecorder::start(c.hub.clone(), opts.output.dir.join("camera.mp4"), clock.clone(), opts.hardware) {
                 Ok(r) => Some(r),
                 Err(e) => {
@@ -400,6 +422,7 @@ impl Recording {
             stats,
             started_unix_ms: unix_ms(),
             opts,
+            stream_only,
             first_frame,
             live,
             stop_time,
@@ -477,6 +500,7 @@ impl Recording {
 
     /// Stop, flush everything to disk and write the project.
     pub fn stop(mut self) -> Result<Finished, String> {
+        if self.stream_only { return Err("A stream-only capture has no project".into()); }
         // Stopping the capture backend may close its frame channel before the Stop command.
         let end_ns = self.clock.now_ns();
         let _ = self.stop_time.set(end_ns);
@@ -556,7 +580,7 @@ fn worker_loop(
     cap_rx: Receiver<Event>,
     audio_rx: Receiver<AudioBlock>,
     ctl_rx: Receiver<Ctl>,
-    exporter: ThreadedExporter,
+    exporter: Option<ThreadedExporter>,
     tracks: Tracks,
     fps: u32,
     size: (u32, u32),
@@ -597,7 +621,9 @@ fn worker_loop(
         let out = aligners[idx].1.push(b.pts_ns, &b.data);
         if !out.is_empty() {
             live.publish_audio(b.source, start_frame, &out);
-            exporter.push_audio(track, out).map_err(|e| e.to_string())?;
+            if let Some(exporter) = &exporter {
+                exporter.push_audio(track, out).map_err(|e| e.to_string())?;
+            }
         }
         Ok(())
     };
@@ -608,6 +634,14 @@ fn worker_loop(
      -> Result<(), String> {
         let pts_ns = f.pts_ns;
         let captured = live.publish_frame(f, origin.unwrap_or(pts_ns));
+        let Some(exporter) = &exporter else {
+            if origin.is_none() {
+                *origin = Some(pts_ns);
+                *first_frame.lock().unwrap() = Some(pts_ns);
+            }
+            stats.frames.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        };
         let f = &captured.frame;
         let (w, h) = (f.width, f.height);
         let yuv = if (w, h) == size {
@@ -683,6 +717,9 @@ fn worker_loop(
 
     let Some(origin_ns) = origin else {
         return Err("no frames were captured".into());
+    };
+    let Some(exporter) = exporter else {
+        return Ok(WorkerResult { frames: stats.frames.load(Ordering::Relaxed), duration_ms: 0.0, origin_ns });
     };
     let end = end_ns.or_else(|| stop_time.get().copied()).unwrap_or(origin_ns + (frames_sent * 1_000_000_000 / fps as u64));
     for (slot, frame) in cfr.finish(end) {

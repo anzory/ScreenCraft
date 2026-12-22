@@ -168,6 +168,50 @@ impl RecordingServer {
         run_request("stop_recording", Request::Stop { recording_id }, context).await
     }
 
+    /// List available profiles without endpoints or credentials.
+    #[tool(annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false))]
+    async fn list_stream_profiles(&self, ctx: RequestContext<RoleServer>) -> Result<Json<screencraft_control::StreamSetup>, String> {
+        run_request("list_stream_profiles", Request::ListStreamProfiles, ctx).await
+    }
+
+    /// Inspect the selected streaming profile, capture settings and separate agent permission.
+    #[tool(annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false))]
+    async fn get_stream_setup(&self, ctx: RequestContext<RoleServer>) -> Result<Json<screencraft_control::StreamSetup>, String> {
+        run_request("get_stream_setup", Request::GetStreamSetup, ctx).await
+    }
+
+    /// Read live output status. Starting and reconnecting are not live yet.
+    #[tool(annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false))]
+    async fn get_stream_status(&self, ctx: RequestContext<RoleServer>) -> Result<Json<screencraft_control::StreamStatus>, String> {
+        run_request("get_stream_status", Request::GetStreamStatus, ctx).await
+    }
+
+    /// Start the explicitly authorized profile. Poll get_stream_status for live or failed.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true))]
+    async fn start_stream(&self, Parameters(p): Parameters<screencraft_control::StartStream>, ctx: RequestContext<RoleServer>) -> Result<Json<screencraft_control::StreamStatus>, String> {
+        run_request("start_stream", Request::StartStream(p), ctx).await
+    }
+
+    /// Stop this stream. A local recording continues until stopped separately.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
+    async fn stop_stream(&self, Parameters(p): Parameters<screencraft_control::StreamId>, ctx: RequestContext<RoleServer>) -> Result<Json<screencraft_control::StreamStatus>, String> {
+        run_request("stop_stream", Request::StopStream(p), ctx).await
+    }
+
+    /// Set live gains of already captured inputs. The recording is unchanged.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
+    async fn set_stream_audio(&self, Parameters(p): Parameters<screencraft_control::StreamAudio>, ctx: RequestContext<RoleServer>) -> Result<Json<screencraft_control::StreamStatus>, String> {
+        run_request("set_stream_audio", Request::SetStreamAudio(p), ctx).await
+    }
+
+    /// Preview the latest uncompressed source of the active stream.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_stream_preview(&self, Parameters(p): Parameters<screencraft_control::StreamId>, ctx: RequestContext<RoleServer>) -> Result<rmcp::model::CallToolResult, String> {
+        use rmcp::model::{CallToolResult, ContentBlock};
+        let Json(preview): Json<screencraft_control::CapturePreview> = run_request("get_stream_preview", Request::GetStreamPreview(p), ctx).await?;
+        Ok(CallToolResult::success(vec![ContentBlock::image(preview.jpeg_base64,"image/jpeg")]))
+    }
+
     /// Inspect the selected picture, logical and physical bounds, output size and input settings.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_capture_setup(&self, context: RequestContext<RoleServer>) -> Result<Json<screencraft_control::CaptureSetup>, String> {
@@ -459,7 +503,8 @@ mod tests {
         assert!(router.get("add_marker").unwrap().output_schema.as_ref().unwrap()["properties"].get("timestamp_ms").is_some());
         assert!(router.get("take_screenshot").is_some());
         assert!(router.get("export_marker_screenshots").is_some());
-        assert_eq!(router.list_all().len(), 11);
+        for name in screencraft_control::STREAM_TOOLS { assert!(router.get(name).is_some()); }
+        assert_eq!(router.list_all().len(), 11 + screencraft_control::STREAM_TOOLS.len());
         for name in ["start_recording", "get_recording_status", "stop_recording"] {
             let tool = router.get(name).unwrap();
             let output = tool.output_schema.as_ref().unwrap();

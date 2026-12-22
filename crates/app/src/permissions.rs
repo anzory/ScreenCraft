@@ -7,7 +7,7 @@ use crate::theme::*;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, ViewportBuilder, ViewportId};
 
 pub const AGENT_RECORDING_LABEL: &str = "Allow agent recording";
-pub const AGENT_RECORDING_HINT: &str = "Local agents can inspect inputs, preview the selected picture, control recording and export guided versions of open projects. Turning this off stops and saves an active agent recording and cancels guided export.";
+pub const AGENT_RECORDING_HINT: &str = "Local agents can inspect inputs, save screenshots, control recording and export open projects. Live streaming needs separate permission. Turning this off ends agent streams and saves agent recordings.";
 
 fn open_pane(url: &str) {
     let _ = crate::editor::open_url(url);
@@ -16,7 +16,7 @@ fn open_pane(url: &str) {
 pub fn recording_settings(ctx: &egui::Context, mut enabled: bool, error: Option<&str>) -> (bool, Option<bool>) {
     let mut open = true;
     let mut change = None;
-    let builder = ViewportBuilder::default().with_title("Recording settings").with_inner_size([430.0, 205.0]).with_resizable(false);
+    let builder = ViewportBuilder::default().with_title("Recording settings").with_inner_size([430.0, 245.0]).with_resizable(false);
     ctx.show_viewport_immediate(ViewportId::from_hash_of("recording-settings"), builder, |ui, _| {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(18)).show(ui, |ui| {
             ui.heading("Agent access");

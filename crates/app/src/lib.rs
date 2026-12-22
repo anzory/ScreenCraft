@@ -6,6 +6,8 @@ pub mod compressor;
 mod control_area;
 mod control_preview;
 mod stills;
+mod streaming;
+mod overlay;
 mod marker_export;
 #[cfg(all(test, any(windows, target_os = "macos")))]
 #[path = "../../engine/tests/common/mod.rs"]

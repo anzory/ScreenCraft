@@ -34,6 +34,7 @@ fn set_transparent_window_background(handle: std::num::NonZeroIsize) {
 }
 
 mod screenshots;
+mod streams;
 
 struct EditorWin {
     id: ViewportId,
@@ -43,6 +44,7 @@ struct EditorWin {
 
 pub struct App {
     prefs: Prefs,
+    streams: streams::Streams,
     rec: Recorder,
     control: Option<Listener>,
     sessions: Sessions,
@@ -178,7 +180,8 @@ impl App {
     }
 
     fn build(ctx: &egui::Context, render_state: eframe::egui_wgpu::RenderState, hotkeys: bool) -> Self {
-        let prefs = Prefs::load();
+        let mut prefs = Prefs::load();
+        if prefs.stream_profiles.is_empty() { prefs.stream_profiles.push(Default::default()); }
         let (mgr, id) = match if hotkeys { GlobalHotKeyManager::new() } else { Err(global_hotkey::Error::AlreadyRegistered(HotKey::new(None, Code::KeyA))) } {
             Ok(m) => {
                 let mods = if cfg!(target_os = "macos") { Modifiers::SUPER | Modifiers::SHIFT } else { Modifiers::CONTROL | Modifiers::SHIFT };
@@ -198,6 +201,7 @@ impl App {
         rec.permissions = screencraft_capture::permissions();
         let mut app = Self {
             rec,
+            streams: Default::default(),
             control: None,
             sessions: Sessions::default(),
             guided_export: None,
@@ -335,11 +339,11 @@ impl App {
             self.sessions.start_failed("ScreenCraft could not show the MCP recording indicator");
             return;
         }
-        match self.rec.build_options(&self.prefs) {
+        match self.rec.build_options(&self.prefs, self.streams.only) {
             Ok(opts) => {
                 self.prefs.save();
                 self.rec.phase = Phase::Starting;
-                self.rec.controller.start(opts);
+                self.rec.controller.start(opts, self.streams.only);
             }
             Err(e) => {
                 self.rec.phase = Phase::Idle;
@@ -351,6 +355,8 @@ impl App {
     }
 
     fn finish_recording(&mut self, ctx: &egui::Context, discard: bool) {
+        if self.streams.active { self.streams.end(None); }
+        if self.rec.phase == Phase::Countdown { self.streams.only = false; }
         match self.rec.phase {
             Phase::Countdown => {
                 self.rec.phase = Phase::Idle;
@@ -402,17 +408,27 @@ impl App {
                     self.rec.size = (width, height);
                     self.rec.encoder = encoder;
                     self.rec.phase = Phase::Recording;
-                    self.sessions.started(self.rec.elapsed_ms());
+                    if !self.streams.only { self.sessions.started(self.rec.elapsed_ms()); }
+                    self.attach_stream();
                     if std::mem::take(&mut self.stop_on_start) {
                         self.finish_recording(ctx, self.discard_after_stop);
                     }
                 }
+                Evt::StreamEnded => {
+                    self.streams.only = false;
+                    self.rec.phase = Phase::Idle;
+                    self.rec.stats = None;
+                    self.rec.started_at = None;
+                }
                 Evt::StartFailed(e) => {
+                    self.streams.only = false;
+                    if self.streams.active { self.streams.end(Some(e.clone())); }
                     self.rec.phase = Phase::Idle;
                     self.sessions.start_failed(&e);
                     self.rec.show_error(e);
                 }
                 Evt::Stopped(r) => {
+                    self.streams.only = false;
                     self.rec.phase = Phase::Idle;
                     self.rec.stats = None;
                     self.rec.started_at = None;
@@ -511,6 +527,8 @@ impl App {
     }
 
     fn revoke_control(&mut self, ctx: &egui::Context) {
+        self.streams.revoke();
+        if self.streams.agent { self.stop_stream(ctx, None); }
         self.preview_consent = Default::default();
         self.control = None;
         if self.rec.mcp_indicator() {
@@ -560,6 +578,14 @@ impl App {
             return;
         }
         let reply = match request {
+            Request::GetStreamSetup | Request::ListStreamProfiles | Request::GetStreamStatus |
+            Request::StartStream(_) | Request::StopStream(_) | Request::SetStreamAudio(_) |
+            Request::GetStreamPreview(_) => return self.stream_control(ctx, request, send),
+            Request::Start if self.streams.only => Reply::Error("Stop the stream-only session first".into()),
+            Request::Status if self.streams.only => Reply::Ok(Snapshot {
+                control: Some(ControlCapabilities::for_desktop()),
+                ..self.sessions.status(Phase::Idle, 0.0)
+            }),
             Request::GetCaptureSetup => Reply::Setup(self.rec.capture_setup(&self.prefs)),
             Request::ExportMarkerScreenshots(params) => return self.export_markers(params, send),
             Request::TakeScreenshot(params) => return self.screenshot(ctx, params, Some(send)),
@@ -629,10 +655,12 @@ impl App {
     fn handle_action(&mut self, ctx: &egui::Context, a: Action) {
         match a {
             Action::None => {}
+            Action::Live => self.streams.open = true,
             Action::Screenshot => self.screenshot(ctx, Default::default(), None),
             Action::Record => { let _ = self.begin_recording(ctx, false); }
             Action::Stop => self.finish_recording(ctx, false),
             Action::Cancel => self.finish_recording(ctx, true),
+            Action::AskDiscard if self.streams.only => self.stop_stream(ctx, None),
             Action::AskDiscard => self.rec.phase = Phase::Confirm,
             Action::KeepRecording => self.rec.phase = Phase::Recording,
             Action::Discard => self.finish_recording(ctx, true),
@@ -761,6 +789,10 @@ impl eframe::App for App {
             }
         }
         self.pump_events(ctx);
+        self.pump_stream(ctx);
+        self.rec.streaming = self.streams.status.state == "live";
+        self.rec.agent_stream = self.streams.agent;
+        self.rec.stream_only = self.streams.only;
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -967,6 +999,7 @@ impl App {
             };
             crate::area::draw_frame(&ctx, rect, style, frame_displays);
         }
+        self.stream_window(&ctx);
         if self.show_permissions {
             self.show_permissions = crate::permissions::show(&ctx, &mut self.rec);
         }

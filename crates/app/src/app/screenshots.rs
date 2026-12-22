@@ -18,7 +18,7 @@ impl App {
             send,
             consent: Arc::downgrade(&self.preview_consent),
         });
-        let capture = self.shot_source(agent.is_some());
+        let capture = self.shot_source(agent.is_some(), params.include_cursor);
         let capture = match capture {
             Ok(capture) => capture,
             Err(error) => {
@@ -169,6 +169,7 @@ impl App {
     fn shot_source(
         &self,
         agent: bool,
+        cursor: bool,
     ) -> Result<Box<dyn FnOnce() -> Result<Shot, String> + Send>, String> {
         if self.shot_busy()
             || self
@@ -177,6 +178,10 @@ impl App {
                 .is_some_and(|job| !job.is_finished())
         {
             return Err("Another screenshot or preview is running".into());
+        }
+        let cursor = cursor && self.rec.mode != Mode::Camera;
+        if cursor && !cfg!(windows) {
+            return Err("The cursor overlay is available on Windows".into());
         }
         match self.rec.phase {
             Phase::Idle => {
@@ -189,7 +194,22 @@ impl App {
                 Ok(Box::new(move || {
                     #[cfg(windows)]
                     if !matches!(req.target, screencraft_capture::Target::Camera { .. }) {
-                        let frame = screencraft_capture::capture_still(&req)?;
+                        let mut frame = screencraft_capture::capture_still(&req)?;
+                        if cursor {
+                            let geometry = screencraft_capture::screen_geometry(&req)?;
+                            let info = screencraft_capture::StartInfo {
+                                width: frame.width,
+                                height: frame.height,
+                                bounds: geometry.bounds,
+                                display_id: geometry.display_id,
+                                provides_system_audio: false,
+                            };
+                            if let Some(pixels) =
+                                crate::overlay::Overlay::new(&info, true, false, None).apply(&frame)
+                            {
+                                frame.bgra = pixels;
+                            }
+                        }
                         return Ok(Shot {
                             frame: Arc::new(frame),
                             frame_ms: None,
@@ -205,16 +225,29 @@ impl App {
             Phase::Recording => {
                 let (tx, rx) = std::sync::mpsc::channel();
                 self.rec.controller.inspect(move |rec| {
-                    let _ = tx.send(rec.and_then(|r| r.latest_frame()));
+                    let _ = tx.send(rec.and_then(|r| Some((r.latest_frame()?, r.info().clone()))));
                 });
                 Ok(Box::new(move || {
-                    let latest = rx
+                    let (latest, info) = rx
                         .recv_timeout(Duration::from_secs(3))
                         .ok()
                         .flatten()
                         .ok_or("No captured frame yet")?;
+                    let mut frame = latest.frame;
+                    if cursor {
+                        if let Some(bgra) =
+                            crate::overlay::Overlay::new(&info, true, false, None).apply(&frame)
+                        {
+                            frame = Arc::new(screencraft_capture::Frame {
+                                width: frame.width,
+                                height: frame.height,
+                                pts_ns: frame.pts_ns,
+                                bgra,
+                            });
+                        }
+                    }
                     Ok(Shot {
-                        frame: latest.frame,
+                        frame,
                         frame_ms: Some(latest.timestamp_ms),
                     })
                 }))

@@ -10,6 +10,8 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
+mod stream;
+pub use stream::*;
 mod marker_export;
 pub use marker_export::*;
 mod stills;
@@ -31,6 +33,13 @@ pub enum Request {
     Stop {
         recording_id: String,
     },
+    ListStreamProfiles,
+    GetStreamSetup,
+    GetStreamStatus,
+    StartStream(StartStream),
+    StopStream(StreamId),
+    SetStreamAudio(StreamAudio),
+    GetStreamPreview(StreamId),
     GetCaptureSetup,
     PreviewCapture,
     TakeScreenshot(ScreenshotParams),
@@ -180,6 +189,7 @@ pub struct ControlCapabilities {
 impl ControlCapabilities {
     pub fn for_desktop() -> Self {
         let mut tools: Vec<_> = RECORDING_TOOLS.into_iter().map(String::from).collect();
+        tools.extend(STREAM_TOOLS.map(String::from));
         tools.push("get_capture_setup".into());
         tools.push("add_marker".into());
         if cfg!(any(windows, target_os = "macos")) {
@@ -213,6 +223,8 @@ pub struct Snapshot {
 pub enum Reply {
     Ok(Snapshot),
     Setup(CaptureSetup),
+    StreamSetup(StreamSetup),
+    StreamStatus(StreamStatus),
     Preview(CapturePreview),
     Screenshot(ScreenshotResult),
     MarkerExport(MarkerExportResult),
@@ -299,6 +311,8 @@ type Dispatch = std::sync::Arc<dyn Fn(Command) -> io::Result<()> + Send + Sync>;
 enum ClientReply<T> {
     Ok(T),
     Setup(T),
+    StreamSetup(T),
+    StreamStatus(T),
     Preview(T),
     Screenshot(T),
     MarkerExport(T),
@@ -330,7 +344,7 @@ pub async fn request<T: DeserializeOwned>(request: &Request) -> io::Result<T> {
         })??;
     let data = read_frame(&mut BufReader::new(stream.take(MAX_FRAME + 1))).await?;
     match serde_json::from_slice::<ClientReply<T>>(&data)? {
-        ClientReply::Ok(data) | ClientReply::MarkerExport(data) | ClientReply::Screenshot(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
+        ClientReply::Ok(data) | ClientReply::StreamSetup(data) | ClientReply::StreamStatus(data) | ClientReply::MarkerExport(data) | ClientReply::Screenshot(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
             Ok(data)
         }
         ClientReply::Error(error) => Err(io::Error::other(error)),

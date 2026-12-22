@@ -9,6 +9,7 @@ pub struct Prefs {
     pub recordings_dir: PathBuf,
     pub fps: u32,
     pub screenshot_hotkey: String,
+    pub stream_profiles: Vec<screencraft_control::StreamProfile>,
     pub max_long_side: u32,
     pub system_audio: bool,
     pub microphone: bool,
@@ -33,6 +34,7 @@ impl Default for Prefs {
         Self {
             recordings_dir: base.join("ScreenCraft"),
             fps: 30,
+            stream_profiles: vec![Default::default()],
             screenshot_hotkey: if cfg!(target_os = "macos") { "Super+Shift+F8" } else { "Control+Shift+F8" }.into(),
             max_long_side: 2560,
             system_audio: true,
@@ -80,6 +82,9 @@ impl Prefs {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        if p.stream_profiles.is_empty() {
+            p.stream_profiles.push(Default::default());
+        }
         // Handy for tests and demos: point the library somewhere else without touching settings.
         if let Some(dir) = std::env::var_os("SCREENCRAFT_RECORDINGS_DIR") {
             p.recordings_dir = dir.into();
