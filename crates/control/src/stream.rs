@@ -35,7 +35,17 @@ pub struct StreamProfile {
     pub cursor: bool,
     pub clicks: bool,
     pub camera_bubble: bool,
+    #[serde(deserialize_with = "read_encoder")]
     pub encoder: String,
+}
+
+// Migrate old PyAV profiles. No vendor-specific encoder is launched by the native publisher.
+fn read_encoder<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let name = String::deserialize(d)?;
+    Ok(match name.as_str() {
+        "libx264" | "h264_nvenc" | "h264_qsv" | "h264_amf" | "h264_videotoolbox" => "system".into(),
+        _ => name,
+    })
 }
 
 impl Default for StreamProfile {
@@ -50,7 +60,7 @@ impl Default for StreamProfile {
             cursor: false,
             clicks: false,
             camera_bubble: false,
-            encoder: "libx264".into(),
+            encoder: "system".into(),
         }
     }
 }
@@ -70,10 +80,7 @@ impl StreamProfile {
         if !(2..=3840).contains(&self.max_side)
             || !(1..=60).contains(&self.fps)
             || !(100..=50000).contains(&self.bitrate_kbps)
-            || !matches!(
-                self.encoder.as_str(),
-                "libx264" | "h264_nvenc" | "h264_qsv" | "h264_amf" | "h264_videotoolbox"
-            )
+            || self.encoder != "system"
         {
             return Err("Invalid stream size, frame rate, bitrate or encoder".into());
         }
@@ -145,6 +152,8 @@ mod tests {
                 .is_err()
         );
         assert!(StreamProfile::default().validate().is_ok());
+        let migrated: StreamProfile = serde_json::from_str(r#"{"encoder":"h264_nvenc"}"#).unwrap();
+        assert_eq!(migrated.encoder, "system");
         assert!(StreamProfile {
             name: "../x".into(),
             ..Default::default()

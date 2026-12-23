@@ -1,5 +1,8 @@
 # Win32 private-desktop capture probe
 
+This historical Python experiment is separate from the product. For the shipped
+Rust sample and SDK see [Private desktop](../../private_desktop/README.md).
+
 This standalone experiment creates a randomly named desktop in the current window station and launches a small Python/GDI fixture window there. The fixture displays a changing sequence encoded as pixels and fixed sentinel pixels. It updates roughly every 16 ms. It responds explicitly to standard window-print messages by default. Add `--default-paint` to leave both print messages to `DefWindowProc` and draw only during normal paint events.
 
 Run on an interactive Windows session with Python 3, as the same user as the current desktop:

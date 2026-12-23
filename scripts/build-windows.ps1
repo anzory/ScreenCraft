@@ -33,16 +33,8 @@ if (-not $env:INCLUDE) {
 }
 if (-not $env:INCLUDE) { throw "Visual C++ environment not found - install the 'Desktop development with C++' workload" }
 
-# A project-local Python environment can supply the native tools as wheels.
-$venv = Join-Path (Get-Location) ".venv"
-if (Test-Path "$venv\Scripts\cmake.exe") {
-    $env:PATH = "$venv\Scripts;$env:PATH"
-    if (-not $env:CMAKE_GENERATOR -and (Test-Path "$venv\Scripts\ninja.exe")) {
-        $env:CMAKE_GENERATOR = "Ninja"
-    }
-}
-if (-not $env:LIBCLANG_PATH -and (Test-Path "$venv\Lib\site-packages\clang\native\libclang.dll")) {
-    $env:LIBCLANG_PATH = "$venv\Lib\site-packages\clang\native"
+if (-not $env:LIBCLANG_PATH -and (Test-Path "$env:ProgramFiles\LLVM\bin\libclang.dll")) {
+    $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
 }
 if ($env:VisualStudioVersion -eq '15.0') {
     # whisper.cpp uses M_PI, which the VS 2017 headers expose on opt-in.
@@ -59,11 +51,12 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
 # CMake 4 dropped support for projects that declare an old minimum version (libopus does).
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 
-if ($AppOnly) {
-    cargo build --locked --release -p screencraft --bin screencraft -p screencraft-cli --bin screencraft-cli -p screencraft-desktop --bin screencraft-desktop
-} else {
-    cargo build --locked --release -p screencraft -p screencraft-cli -p screencraft-desktop
+$packages = @('screencraft', 'screencraft-cli', 'screencraft-desktop', 'screencraft-stream')
+$buildArgs = @('build', '--locked', '--release')
+foreach ($package in $packages) {
+    $buildArgs += @('-p', $package, '--bin', $package)
 }
+& cargo @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 if ($AppOnly) { return }
 
@@ -82,12 +75,25 @@ if (-not $Out) { $Out = "screencraft_$($version -replace '\.', '_').exe" }
 $exe = (Resolve-Path "target\release\screencraft.exe").Path
 $cli = (Resolve-Path "target\release\screencraft-cli.exe").Path
 $desktop = (Resolve-Path "target\release\screencraft-desktop.exe").Path
+$stream = (Resolve-Path "target\release\screencraft-stream.exe").Path
+# App-local MSVC runtime for a clean Windows installation. Only use the
+# redistributable directory of the active compiler, never a DLL from PATH.
+if (-not $env:VCToolsRedistDir) { throw "Visual C++ redistributable directory not found" }
+$crt = (Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT" -Directory |
+    Sort-Object Name -Descending | Select-Object -First 1).FullName
+if (-not $crt) { throw "Install the x64 MSVC redistributable files from Visual Studio Build Tools" }
+$runtime = @((Resolve-Path "$crt\vcruntime140.dll").Path, (Resolve-Path "$crt\msvcp140.dll").Path)
+if (Test-Path "$crt\vcruntime140_1.dll") { $runtime += "$crt\vcruntime140_1.dll" }
 $ico = (Resolve-Path "assets\icons\icon.ico").Path
 $outPath = Join-Path (Get-Location) $Out
 
-& $makensis "/DVERSION=$version" "/DEXE_PATH=$exe" "/DCLI_PATH=$cli" "/DDESKTOP_PATH=$desktop" "/DICON_PATH=$ico" "/DOUT_FILE=$outPath" "scripts\installer.nsi"
+& $makensis "/DVERSION=$version" "/DEXE_PATH=$exe" "/DCLI_PATH=$cli" "/DDESKTOP_PATH=$desktop" "/DSTREAM_PATH=$stream" "/DCRT_PATH=$crt" "/DICON_PATH=$ico" "/DOUT_FILE=$outPath" "scripts\installer.nsi"
 if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
 Write-Host ""
+$portable = [IO.Path]::ChangeExtension($outPath, 'zip')
+$files = @($exe, $cli, $desktop, $stream, "LICENSE", "THIRD-PARTY-NOTICES.md") + $runtime
+Compress-Archive -LiteralPath $files -DestinationPath $portable -Force
+Write-Host "Portable bundle $portable"
 Write-Host "Built $outPath"
 Write-Host "SHA-256: $((Get-FileHash $outPath -Algorithm SHA256).Hash)"

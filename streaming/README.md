@@ -6,23 +6,22 @@ a stream during a recording. **Stop stream** and closing the Live window stop pu
 The local project keeps recording until **Stop** on the recording bar. Stopping capture
 ends both. Stream-only mode creates no project or input log.
 
-## Optional runtime
+## Installation
 
-The Rust app embeds the publisher source. It runs in a separate Python process with a
-bounded queue and a private stdin pipe. Install the optional dependencies once.
-For a source checkout on Windows, from the repository root:
+The Windows installer and portable ZIP include `screencraft-stream.exe`.
+Keep it beside `ScreenCraft.exe`. No Python, pip, external FFmpeg executable or
+additional service is needed. The recorder starts the publisher only for Live
+output. Media travels over a private pipe with bounded queues.
+
+From source, build the publisher in the same profile as the app.
 
 ```powershell
-python -m venv target/stream-venv
-target/stream-venv/Scripts/python.exe -m pip install --only-binary=:all: -r streaming/requirements.txt
+cargo build --locked --release -p screencraft-stream
 ```
 
-For Unix use `python3 -m venv target/stream-venv` and `target/stream-venv/bin/python`.
-For a packaged executable place `stream-venv` beside it or set
-`SCREENCRAFT_STREAM_PYTHON` to an absolute, trusted interpreter path before launch.
-The runtime is optional and is not included in the installer. Wheels and codecs vary by platform.
-The checked Windows configuration uses Python 3.14. Normal recording and screenshots
-do not launch Python. Do not redistribute FFmpeg or codecs without a separate license review.
+Windows is the tested target. The macOS bundle includes the publisher and uses
+VideoToolbox and Keychain. Virtual camera output currently requires Windows.
+On Linux only the MJPEG viewer is supported in this build.
 
 ## Profiles
 
@@ -38,13 +37,14 @@ covering the chosen rectangle. Move the Live controls and any local preview outs
 | WebRTC | One viewer on this computer, stereo audio, video up to 30 FPS. Use **Open private local viewer** and enable audio in the browser. No external ICE servers. |
 | MJPEG | One local browser viewer, video only, up to 15 FPS. |
 | RTMPS / RTMP | H.264 and mixed AAC stereo in FLV. Prefer RTMPS. Plain RTMP is unencrypted. |
-| SRT | H.264 and mixed AAC in MPEG-TS through the optional FFmpeg relay. Caller mode, public `srt://host:port` only. No secret parameters, encryption or stream IDs in this version. |
-| Virtual camera | Video only. Requires a compatible virtual camera driver already installed for pyvirtualcam. |
+| SRT | H.264 and mixed AAC in MPEG-TS over a native SRT socket. Caller mode, public `srt://host:port` only. No secret parameters, encryption or stream IDs in this version. |
+| Virtual camera | Video only. Requires the OBS Virtual Camera driver on Windows. Stop other producers first. |
 
 Local viewer links contain an unpredictable token and expire on stop. HTTP binds to
 127.0.0.1. Anyone who can reach the listener with its link may view the stream.
-The encoder and bitrate controls apply to H.264 output. Select a hardware encoder only
-if supported by the installed PyAV build, OS and GPU driver. If a network output fails,
+H.264 uses the OS encoder. Existing PyAV encoder selections (including NVENC,
+QSV and AMF) migrate to `system`. Size, FPS and target bitrate are retained.
+This build does not select a GPU vendor. If a network output fails,
 automatic reconnect makes up to three additional attempts. Network errors do not stop
 an accompanying local recording.
 
@@ -53,14 +53,17 @@ an accompanying local recording.
 Create a unique named profile (e.g. Studio) and set its protocol in the app. In a terminal run:
 
 ```powershell
-target/stream-venv/Scripts/python.exe streaming/set_destination.py rtmps Studio
+& "$env:LOCALAPPDATA\Programs\ScreenCraft\screencraft-stream.exe" set-destination rtmps Studio
 ```
 
 Enter the complete destination URL, including any key, in the hidden prompt. Use the same
-case for the profile name. The value is stored under `ScreenCraft.stream.<protocol>`
-in the configured system keyring. Changing the profile name or protocol requires configuring
-the new destination. Remove old entries in your OS credential manager. ScreenCraft does
-not accept a destination URL over MCP. The SRT relay process can see its public host and port.
+case for the profile name. The publisher stores the value in the OS keyring. Use an RTMP(S)
+URL with a host, application and stream key, or SRT with a host and port.
+On Windows the target is `<profile>@ScreenCraft.stream.<protocol>`. Existing
+service-only entries are read only for the matching profile. Renaming or
+changing protocol requires configuring a destination again. Remove old
+entries in the OS credential manager. URLs and keys are excluded from
+arguments, preferences, logs and MCP.
 
 ## Automation
 
@@ -72,9 +75,27 @@ or adjusted by a client. See [MCP tools](../mcp/README.md#live-output).
 ## Local verification
 
 ```powershell
-target/stream-venv/Scripts/python.exe -B -m unittest discover -s streaming -v
-$env:SCREENCRAFT_STREAM_PYTHON = (Resolve-Path target/stream-venv/Scripts/python.exe).Path
-cargo test -p screencraft --lib streaming::tests -- --include-ignored
+cargo build --locked -p screencraft-stream
+cargo test --locked -p screencraft-stream
+cargo test --locked -p screencraft --lib streaming::tests -- --include-ignored
 ```
 
-Tests use synthetic pixels and audio and loopback receivers. They do not publish to a service.
+The optional network test uses an independent FFmpeg receiver with RTMP and SRT.
+It checks both decoded colours and the two stereo tones. No external service is contacted.
+
+```powershell
+$env:SCREENCRAFT_TEST_FFMPEG = (Get-Command ffmpeg.exe).Source
+cargo test --locked -p screencraft-stream network_loopback -- --ignored --nocapture
+```
+
+### Windows verification on 2026-12-23
+
+- Edge displayed alternating synthetic colours through both local viewers.
+  An independent WebRTC client decoded H.264 and 48 kHz stereo Opus.
+  A second simultaneous viewer received HTTP 409.
+- An independent receiver decoded local RTMP and SRT with distinct stereo tones.
+  No external RTMPS endpoint or real stream key was used.
+- DirectShow received 32 synthetic frames from the installed OBS Virtual Camera.
+- A fresh Windows Sandbox with no Python on PATH and no system MSVC runtime
+  installed the package, ran the recorder, CLI, desktop sample and local MJPEG
+  viewer, and removed the installation. See the [installer test](../scripts/test-windows-installer.ps1).

@@ -137,12 +137,21 @@ Download `screencraft_<version>.exe` from the [download page](https://screencraf
 It installs per user into `%LOCALAPPDATA%\Programs\ScreenCraft`. Capture uses DXGI Desktop
 Duplication, system audio is a WASAPI loopback. The installer is unsigned, so SmartScreen may warn.
 
-Build it yourself with Rust (MSVC toolchain, *Desktop development with C++*), CMake, LLVM and NSIS;
-the installer is named after the version (`screencraft_0_4_0.exe`):
+Build with Rust (MSVC toolchain, *Desktop development with C++*), CMake, LLVM and NSIS.
+The script produces a per-user installer (`screencraft_0_4_0.exe`) and portable
+archive (`screencraft_0_4_0.zip`). Extract all files into one directory before
+starting the portable app. Both packages include the app-local x64 Visual C++
+runtime from Visual Studio Build Tools. Neither package needs a Python installation.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 ```
+
+With Windows Sandbox enabled, run
+`./scripts/test-windows-installer.ps1 -Installer ./screencraft_0_4_0.exe`
+to check installation, startup, native helpers and uninstall in a disposable
+guest with networking disabled. The script compares the installed binaries
+against the local release build.
 
 ### Linux
 
@@ -182,8 +191,9 @@ See the [Windows, macOS and Linux setup instructions](mcp/README.md).
 Use the still camera button or **Ctrl+Shift+F8** to save a screenshot. An MCP client
 can also [save a frame at a marker or export marked frames](mcp/README.md).
 **Live…** shares the current capture with a local viewer or a configured destination,
-with optional simultaneous recording. [Live output setup](streaming/README.md)
-requires an optional Python runtime and separate permission for MCP streaming.
+with optional simultaneous recording. The Windows installer includes the
+[native publisher](streaming/README.md). MCP streaming requires separate permission
+for the selected profile.
 
 On Windows, choose **Window → Private desktop…** to connect to a cooperating
 application on an inactive Win32 desktop. The [two-window demo and integration guide](private_desktop/README.md)
@@ -215,6 +225,8 @@ open as they are.
 | `screencraft-encode` | Sans-I/O: BGRA to I420, AV1 / VP9 and Opus encoders, the operating system's H.264 (VideoToolbox / Media Foundation), MP4 and WebM muxers that emit `WriteAt` operations, an MP4 demuxer (including fragmented MP4) and the `Exporter` state machine. |
 | `screencraft-render` | The wgpu compositor (WGSL), the CPU-side scene builder and the tiny-skia overlays (device frames, annotations, captions). Shared by the preview and the exporter. |
 | `screencraft-engine` | The recording session (screen, audio, camera), project packages, frame / audio sources, the soundtrack mixer, and the export, GIF and compressor jobs. |
+| `screencraft-desktop` | Cooperative Win32 desktop publisher SDK and two-window sample. |
+| `screencraft-stream` | Isolated Rust live publisher with a bounded feed, local viewers and network outputs. |
 | `screencraft` (`crates/app`) | The egui application, plus `screencraft-shot`, a headless screenshot tool. |
 
 Things worth knowing:
@@ -237,6 +249,7 @@ music files you added.
 
 ```bash
 cargo test --workspace --release        # unit and end-to-end tests (needs a GPU adapter for render tests)
+cargo build --release -p screencraft-stream -p screencraft-desktop  # native helpers
 cargo run --release -p screencraft      # run the app
 cargo run --release -p screencraft-engine --example make_demo -- /tmp/demo     # synthetic recording
 cargo run --release -p screencraft --bin screencraft-shot -- out.png --open /tmp/demo/Demo.screencraft --dark

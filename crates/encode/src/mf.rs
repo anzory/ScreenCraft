@@ -124,6 +124,11 @@ unsafe impl Send for MfH264Encoder {}
 
 impl MfH264Encoder {
     pub fn new(cfg: &VideoConfig) -> Result<Self> {
+        Self::with_profile(cfg, false)
+    }
+
+    /// Negotiate baseline H.264 for WebRTC without changing recording profiles.
+    pub fn with_profile(cfg: &VideoConfig, baseline: bool) -> Result<Self> {
         init()?;
         unsafe {
             let mft: IMFTransform = CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER).map_err(|e| err("no H.264 encoder", e))?;
@@ -132,7 +137,7 @@ impl MfH264Encoder {
             let fps = (cfg.fps_num, cfg.fps_den.max(1));
             let out_t = video_type(&MFVideoFormat_H264, cfg.width, cfg.height, fps).map_err(|e| err("encoder type", e))?;
             out_t.SetUINT32(&MF_MT_AVG_BITRATE, cfg.bitrate_kbps.saturating_mul(1000)).map_err(|e| err("bitrate", e))?;
-            out_t.SetUINT32(&MF_MT_MPEG2_PROFILE, 100).map_err(|e| err("profile", e))?;
+            out_t.SetUINT32(&MF_MT_MPEG2_PROFILE, if baseline { 66 } else { 100 }).map_err(|e| err("profile", e))?;
             mft.SetOutputType(0, &out_t, 0).map_err(|e| err("encoder output type", e))?;
             let in_t = video_type(&MFVideoFormat_NV12, cfg.width, cfg.height, fps).map_err(|e| err("encoder input type", e))?;
             mft.SetInputType(0, &in_t, 0).map_err(|e| err("encoder input type", e))?;

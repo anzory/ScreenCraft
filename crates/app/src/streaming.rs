@@ -13,30 +13,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SCRIPT: &str = concat!(
-    include_str!("../../../streaming/viewer.py"),
-    "\n",
-    include_str!("../../../streaming/worker.py")
-);
-
 pub(crate) fn runtime() -> Option<PathBuf> {
-    let relative = if cfg!(windows) {
-        "stream-venv/Scripts/python.exe"
-    } else {
-        "stream-venv/bin/python"
-    };
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    let configured = std::env::var_os("SCREENCRAFT_STREAM_PYTHON").map(PathBuf::from);
-    let mut candidates = vec![dir.join(relative)];
-    // Look in target/ only for source builds. Never search the caller's working directory.
-    if matches!(dir.file_name()?.to_str()?, "debug" | "release") {
-        candidates.push(dir.parent()?.join(relative));
-    }
-    configured
-        .into_iter()
-        .chain(candidates)
-        .find(|p| p.is_absolute() && p.is_file())
+    #[cfg(test)]
+    let dir = if dir.ends_with("deps") {
+        dir.parent()?
+    } else {
+        dir
+    };
+    // Never launch a publisher from the current working directory or PATH.
+    let path = dir.join(format!(
+        "screencraft-stream{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    path.is_file().then_some(path)
 }
 
 #[derive(Default, Deserialize)]
@@ -63,7 +54,7 @@ pub(crate) struct Publisher {
 impl Drop for Publisher {
     fn drop(&mut self) {
         self.closed.store(true, Relaxed);
-        // Close stdin even when a Windows venv launcher owns the real Python process.
+        // Allow the publisher to close its camera or network session on EOF.
         let until = Instant::now() + Duration::from_millis(300);
         while Instant::now() < until {
             if let Ok(Some(_)) = self.child.try_wait() {
@@ -100,7 +91,7 @@ impl Publisher {
         overlay: crate::overlay::Overlay,
     ) -> Result<Self, String> {
         Self::launch(
-            runtime().ok_or("Install the optional streaming runtime")?,
+            runtime().ok_or("Missing screencraft-stream next to ScreenCraft")?,
             config,
             first,
             feed,
@@ -109,21 +100,16 @@ impl Publisher {
     }
 
     fn launch(
-        python: PathBuf,
+        executable: PathBuf,
         config: &StreamProfile,
         first: LiveFrame,
         feed: LiveSubscription,
         mut overlay: Option<crate::overlay::Overlay>,
     ) -> Result<Self, String> {
         config.validate()?;
-        let mut command = Command::new(python);
+        let mut command = Command::new(executable);
         command
-            .args([
-                "-I",
-                "-u",
-                "-c",
-                "import sys;exec(sys.stdin.buffer.read(int(sys.stdin.buffer.readline())))",
-            ])
+            .arg("--publish")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -168,8 +154,6 @@ impl Publisher {
         std::thread::Builder::new()
             .name("stream-sender".into())
             .spawn(move || -> std::io::Result<()> {
-                writeln!(input, "{}", SCRIPT.len())?;
-                input.write_all(SCRIPT.as_bytes())?;
                 writeln!(input, "{}", serde_json::to_string(&config)?)?;
                 let mut write_video = |out: &mut std::process::ChildStdin, frame: LiveFrame| {
                     let f = frame.frame;
@@ -302,9 +286,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires SCREENCRAFT_STREAM_PYTHON with the optional dependencies"]
+    #[ignore = "build screencraft-stream first"]
     fn real_publisher_stops_without_interrupting_a_recording() {
-        let python = runtime().unwrap();
+        let executable = runtime().unwrap();
         for only in [false, true] {
             let (rec, path) = synthetic(only);
             let mode = if only {
@@ -317,9 +301,14 @@ mod tests {
                 ..Default::default()
             };
             let feed = rec.subscribe_live();
-            let mut publisher =
-                Publisher::launch(python.clone(), &profile, rec.latest_frame().unwrap(), feed, None)
-                    .unwrap();
+            let mut publisher = Publisher::launch(
+                executable.clone(),
+                &profile,
+                rec.latest_frame().unwrap(),
+                feed,
+                None,
+            )
+            .unwrap();
             let mut status = StreamStatus::default();
             let deadline = Instant::now() + Duration::from_secs(15);
             while status.state != "live" {

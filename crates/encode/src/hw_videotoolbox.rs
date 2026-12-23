@@ -47,6 +47,7 @@ extern "C" {
     static kVTCompressionPropertyKey_AllowFrameReordering: CFStringRef;
     static kVTCompressionPropertyKey_ExpectedFrameRate: CFStringRef;
     static kVTProfileLevel_H264_High_AutoLevel: CFStringRef;
+    static kVTProfileLevel_H264_Baseline_AutoLevel: CFStringRef;
     static kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: CFStringRef;
 
     fn VTCompressionSessionCreate(
@@ -219,6 +220,10 @@ fn cf_i32(v: i32) -> CFTypeRef {
 
 impl VtH264Encoder {
     pub fn new(cfg: &VideoConfig) -> Result<Self> {
+        Self::with_profile(cfg, false)
+    }
+
+    pub fn with_profile(cfg: &VideoConfig, baseline: bool) -> Result<Self> {
         let shared = Arc::into_raw(Arc::new(Mutex::new(Shared::default())));
         unsafe {
             // Require the hardware block so we fail fast (and fall back) on machines without it.
@@ -263,7 +268,12 @@ impl VtH264Encoder {
             };
             set(kVTCompressionPropertyKey_RealTime, kCFBooleanFalse, false);
             set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse, false);
-            set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel, false);
+            let profile = if baseline {
+                kVTProfileLevel_H264_Baseline_AutoLevel
+            } else {
+                kVTProfileLevel_H264_High_AutoLevel
+            };
+            set(kVTCompressionPropertyKey_ProfileLevel, profile, false);
             set(kVTCompressionPropertyKey_AverageBitRate, cf_i32((cfg.bitrate_kbps as i64 * 1000).min(i32::MAX as i64) as i32), true);
             set(kVTCompressionPropertyKey_MaxKeyFrameInterval, cf_i32(cfg.effective_keyint() as i32), true);
             let fps = cfg.fps();

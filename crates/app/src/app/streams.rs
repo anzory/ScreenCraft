@@ -97,7 +97,7 @@ impl App {
             return Err("A stream is active or capture is transitioning".into());
         }
         if runtime().is_none() {
-            return Err("Install the optional streaming runtime. See streaming/README.md".into());
+            return Err("Missing screencraft-stream next to ScreenCraft".into());
         }
         let idle = self.rec.phase == Phase::Idle;
         if agent
@@ -425,27 +425,15 @@ impl App {
                             ui.add(
                                 egui::Slider::new(&mut profile.bitrate_kbps, 100..=50000).text("kbps"),
                             );
-                            egui::ComboBox::from_label("H.264")
-                                .selected_text(&profile.encoder)
-                                .show_ui(ui, |ui| {
-                                    for enc in [
-                                        "libx264",
-                                        "h264_nvenc",
-                                        "h264_qsv",
-                                        "h264_amf",
-                                        "h264_videotoolbox",
-                                    ] {
-                                        ui.selectable_value(&mut profile.encoder, enc.into(), enc);
-                                    }
-                                });
+                            ui.label("H.264 · system encoder + AAC stereo");
                             ui.checkbox(&mut profile.reconnect, "Reconnect on failure");
-                            ui.label("Use streaming/set_destination.py to store this profile’s URL in the OS keyring.");
+                            ui.label("Use screencraft-stream set-destination to store the URL in the OS keyring.");
                         }
                         if self.rec.phase == Phase::Idle {
                             ui.checkbox(&mut self.streams.save, "Also record a local project");
                         }
                         if runtime().is_none() {
-                            ui.label("Install the optional Python runtime. See streaming/README.md.");
+                            ui.label("Missing screencraft-stream. Reinstall ScreenCraft.");
                         }
                         start = ui.button("Start stream").clicked();
                         if let Some(msg) = self.streams.message.as_ref().or(self

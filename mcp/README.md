@@ -35,7 +35,7 @@ Grant Screen Recording permission to ScreenCraft. On Linux, complete the desktop
 portal's source selection if prompted. For a source checkout on either platform:
 
 ```sh
-cargo build --locked --release -p screencraft --bin screencraft -p screencraft-cli --bin screencraft-cli
+cargo build --locked --release -p screencraft --bin screencraft -p screencraft-cli --bin screencraft-cli -p screencraft-stream
 codex mcp add screencraft -- "$PWD/target/release/screencraft-cli" mcp
 ./target/release/screencraft
 ```
@@ -217,7 +217,7 @@ recording. Reconnect in the app before starting another capture.
 
 ## Live output
 
-Install the [optional runtime](../streaming/README.md). In addition to recording access, enable
+The installer includes the [native publisher](../streaming/README.md). In addition to recording access, enable
 **Allow MCP streaming with this profile until exit** in **Live…**. The client can only use
 that selected profile. Authorization resets on a profile change or application exit.
 

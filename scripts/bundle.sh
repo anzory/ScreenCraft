@@ -10,13 +10,14 @@ if pkg-config --exists vpx 2>/dev/null; then
   FEATURES="--features vp9"
   export VPX_STATIC=1
 fi
-cargo build --locked --release -p screencraft -p screencraft-cli $FEATURES
+cargo build --locked --release -p screencraft -p screencraft-cli -p screencraft-stream $FEATURES
 
 APP="dist/ScreenCraft.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/screencraft "$APP/Contents/MacOS/ScreenCraft"
 cp target/release/screencraft-cli "$APP/Contents/MacOS/screencraft-cli"
+cp target/release/screencraft-stream "$APP/Contents/MacOS/screencraft-stream"
 
 # icon.icns from the 1024px master (see scripts/make-icon.swift)
 ICONSET="$(mktemp -d)/ScreenCraft.iconset"

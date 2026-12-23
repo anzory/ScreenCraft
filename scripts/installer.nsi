@@ -1,6 +1,5 @@
 ; ScreenCraft Windows installer (NSIS). Normally built through scripts\build-windows.ps1,
-; which is equivalent to:
-;   makensis /DVERSION=0.1.0 /DEXE_PATH=<screencraft.exe> /DICON_PATH=<icon.ico> /DOUT_FILE=<out.exe> scripts\installer.nsi
+; which supplies CRT_PATH from the active Visual Studio toolchain and the release binaries.
 ; Installs per user (no administrator rights) into %LOCALAPPDATA%\Programs\ScreenCraft.
 
 Unicode true
@@ -21,6 +20,9 @@ Unicode true
 !endif
 !ifndef DESKTOP_PATH
   !define DESKTOP_PATH "..\target\release\screencraft-desktop.exe"
+!endif
+!ifndef STREAM_PATH
+  !define STREAM_PATH "..\target\release\screencraft-stream.exe"
 !endif
 !ifndef ICON_PATH
   !define ICON_PATH "..\assets\icons\icon.ico"
@@ -61,6 +63,14 @@ Section "ScreenCraft"
   File "/oname=ScreenCraft.exe" "${EXE_PATH}"
   File "/oname=screencraft-cli.exe" "${CLI_PATH}"
   File "/oname=screencraft-desktop.exe" "${DESKTOP_PATH}"
+  File "/oname=screencraft-stream.exe" "${STREAM_PATH}"
+  File "${CRT_PATH}\vcruntime140.dll"
+  File "${CRT_PATH}\msvcp140.dll"
+  !if /FileExists "${CRT_PATH}\vcruntime140_1.dll"
+    File "${CRT_PATH}\vcruntime140_1.dll"
+  !endif
+  File "..\LICENSE"
+  File "..\THIRD-PARTY-NOTICES.md"
   File "/oname=ScreenCraft.ico" "${ICON_PATH}"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -81,6 +91,12 @@ Section "Uninstall"
   Delete "$INSTDIR\ScreenCraft.exe"
   Delete "$INSTDIR\screencraft-cli.exe"
   Delete "$INSTDIR\screencraft-desktop.exe"
+  Delete "$INSTDIR\screencraft-stream.exe"
+  Delete "$INSTDIR\vcruntime140.dll"
+  Delete "$INSTDIR\vcruntime140_1.dll"
+  Delete "$INSTDIR\msvcp140.dll"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   Delete "$INSTDIR\ScreenCraft.ico"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
