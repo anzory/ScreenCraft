@@ -10,11 +10,13 @@ are outside this mode.
 
 ## Run the two-window demo
 
-1. Build or run this branch's Windows ScreenCraft application.
-2. From the repository root, open a terminal and run
-   `python -B private_desktop/demo.py --seconds 90 --fps 30`.
-   Use Windows Python 3.10+ with its standard library. The sample reuses the
-   local [desktop lifecycle helpers](../research/desktop-probe/probe.py).
+1. Install the Windows build or run `cargo build -p screencraft-desktop` from the repository root.
+2. Run the following in PowerShell. For a debug build use
+   `.\target\debug\screencraft-desktop.exe` instead.
+
+   ```powershell
+   & "$env:LOCALAPPDATA\Programs\ScreenCraft\screencraft-desktop.exe" --seconds 90 --fps 30
+   ```
 3. In ScreenCraft click **Window → Private desktop…**. Paste the 32-character
    code printed in the terminal. Click **Connect and preview**. Confirm that
    the two overlapping windows are visible and choose **Done**.
@@ -33,39 +35,34 @@ interval. Five consecutive incomplete frames stop the demo.
 
 ## Integrating a desktop application
 
-Ship `producer.py` with the application that owns the windows. Construct, use
+Add a Cargo path dependency on [`screencraft-desktop`](../crates/desktop). Construct, use
 and close one publisher on the same worker thread on that application's
 non-input desktop. Keep the UI thread pumping messages. Use a fixed even
 canvas size of 64–4096 pixels per side, up to 8,847,360 pixels in total.
 After the first successful publication, show the code to the local operator.
 
-```python
-from producer import DesktopPublisher, IncompleteFrameError
+On the publishing thread, after the application has created its windows, call the
+following code once. Keep the publisher alive and repeat the validated call at
+the chosen frame rate.
 
-def share(stop, back_to_front, show_code, valid_frame):
-    with DesktopPublisher(1280, 720) as source:
-        announced = False
-        while not stop.is_set():
-            try:
-                source.publish_windows(back_to_front(), validate=valid_frame)
-            except IncompleteFrameError:
-                # The previous complete frame remains available.
-                stop.wait(1 / 30)
-                continue
-            if not announced:
-                show_code(source.code)
-                announced = True
-            stop.wait(1 / 30)
+```rust
+use screencraft_desktop::{DesktopPublisher, PublishError};
+
+let mut source = DesktopPublisher::new(1280, 720)?;
+match source.publish_windows_validated(&back_to_front, valid_frame) {
+    Ok(_) => show_code(source.code()),
+    Err(PublishError::IncompleteFrame(_)) => {} // Retry on the next tick.
+    Err(error) => return Err(error),
+}
 ```
 
-- `back_to_front()` returns a list of this process's stable HWND integers.
-  Supply popups explicitly. Keep the windows alive during each call. Hidden
-  and minimized windows are skipped. The origin is (0, 0) in the publisher's
-  coordinates. Set the host's DPI awareness consistently before creating windows.
-- `valid_frame(pixels)` receives immutable top-down BGRA bytes. Return false to
-  reject incomplete rendering before publication. This optional check should
-  use landmarks specific to your application. ScreenCraft cannot infer whether
-  a partially painted application is correct from arbitrary pixels.
+- Supply a slice of this process's stable `windows_sys::Win32::Foundation::HWND`
+  handles in back-to-front order. Supply popups explicitly. Keep each window
+  alive during each call. Hidden and minimized windows are skipped. The origin
+  is (0, 0) in the publisher's coordinates. Set DPI awareness before creating windows.
+- `valid_frame` receives an immutable slice of top-down BGRA bytes. Return false
+  to reject incomplete rendering before publication. Use landmarks specific
+  to your application. Call `publish_windows` to skip this optional check.
 - [PrintWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow)
   is synchronous. A hung window can block the writer. Keep it off the UI thread.
   Layered windows, shadows and hardware-accelerated surfaces may be incomplete.
@@ -110,25 +107,21 @@ are little endian. One complete image follows a 64-byte header.
 ## Tests
 
 ```powershell
-python -B -m unittest discover -s private_desktop -v
+cargo build --locked -p screencraft-desktop
+cargo test --locked -p screencraft-desktop
 cargo test --locked -p screencraft-capture --lib private_desktop
 cargo test --locked -p screencraft --lib private_desktop -- --include-ignored --nocapture
 ```
 
-The Python mapping test runs only on a non-input desktop. The Rust integration
-test starts the demo itself, checks PNG pixels, records with the production
+The Rust integration test starts the demo itself, checks PNG pixels, records with the production
 engine, decodes two marker images and verifies the absence of local input
 and audio. It leaves artifacts under `target/private-evidence-*`.
-Set `SCREENCRAFT_DESKTOP_PYTHON` to a trusted Python executable if needed.
 
 ### Windows verification on 2026-12-23
 
-A 60-second run at a requested 30 FPS published 1,798 validated 800 × 450
-frames. The counter cycled through all 256 values. The observed input desktop
-did not change and the test desktop handle closed. In a separate run, the
-host validator caught one partially painted image and kept it out of the
-mapping. With two overlapping GDI windows, the last integration recording
-decoded to 165 H.264 frames at 30 FPS, with no audio, no local input events,
-and two exported marker images. The editor reopened it with the synthetic
-cursor hidden. These measurements cover the sample on one Windows machine.
-They do not guarantee frame rates or completeness for other renderers.
+At 800 × 450 and 30 FPS, the release fixture published 1,794 validated
+frames in 60 seconds. Six incomplete images were rejected before publication.
+The counter covered all 256 values, the input desktop stayed unchanged at each
+check and the test handle closed. The separate recording test decoded 170
+H.264 frames and verified the PNG and two marker exports. These results cover
+the synthetic GDI windows on one machine.

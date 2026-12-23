@@ -121,9 +121,7 @@ impl Panel {
             {
                 self.message = self.connect(ui.ctx(), rec).err();
             }
-            ui.weak(
-                "To try the sample, run python private_desktop/demo.py in the source checkout.",
-            );
+            ui.weak("Run screencraft-desktop.exe from the ScreenCraft folder to try the sample.");
         }
         if let Some(error) = &self.message {
             ui.colored_label(crate::theme::DANGER, error);
@@ -276,22 +274,19 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Windows and Python 3, uses only the bundled cooperative demo"]
+    #[ignore = "build screencraft-desktop first, uses only the bundled cooperative demo"]
     fn two_windows_on_a_private_desktop() {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let python =
-            std::env::var_os("SCREENCRAFT_DESKTOP_PYTHON").unwrap_or_else(|| "python".into());
-        let mut fixture = Command::new(python)
+        let demo = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("screencraft-desktop.exe");
+        let mut fixture = Command::new(demo)
             .current_dir(&base)
-            .args([
-                "-B",
-                "-u",
-                "private_desktop/demo.py",
-                "--seconds",
-                "6",
-                "--fps",
-                "30",
-            ])
+            .args(["--seconds", "6", "--fps", "30"])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();

@@ -19,6 +19,9 @@ Unicode true
 !ifndef CLI_PATH
   !define CLI_PATH "..\target\release\screencraft-cli.exe"
 !endif
+!ifndef DESKTOP_PATH
+  !define DESKTOP_PATH "..\target\release\screencraft-desktop.exe"
+!endif
 !ifndef ICON_PATH
   !define ICON_PATH "..\assets\icons\icon.ico"
 !endif
@@ -57,6 +60,7 @@ Section "ScreenCraft"
   SetOutPath "$INSTDIR"
   File "/oname=ScreenCraft.exe" "${EXE_PATH}"
   File "/oname=screencraft-cli.exe" "${CLI_PATH}"
+  File "/oname=screencraft-desktop.exe" "${DESKTOP_PATH}"
   File "/oname=ScreenCraft.ico" "${ICON_PATH}"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -76,6 +80,7 @@ SectionEnd
 Section "Uninstall"
   Delete "$INSTDIR\ScreenCraft.exe"
   Delete "$INSTDIR\screencraft-cli.exe"
+  Delete "$INSTDIR\screencraft-desktop.exe"
   Delete "$INSTDIR\ScreenCraft.ico"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

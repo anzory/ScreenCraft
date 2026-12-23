@@ -4649,6 +4649,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "screencraft-desktop"
+version = "0.4.0"
+dependencies = [
+ "serde_json",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "screencraft-encode"
 version = "0.4.0"
 dependencies = [

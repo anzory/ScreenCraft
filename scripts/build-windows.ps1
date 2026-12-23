@@ -60,9 +60,9 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 
 if ($AppOnly) {
-    cargo build --locked --release -p screencraft --bin screencraft -p screencraft-cli --bin screencraft-cli
+    cargo build --locked --release -p screencraft --bin screencraft -p screencraft-cli --bin screencraft-cli -p screencraft-desktop --bin screencraft-desktop
 } else {
-    cargo build --locked --release -p screencraft -p screencraft-cli
+    cargo build --locked --release -p screencraft -p screencraft-cli -p screencraft-desktop
 }
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 if ($AppOnly) { return }
@@ -81,10 +81,11 @@ if (-not $makensis) { throw "makensis not found - install NSIS first (winget ins
 if (-not $Out) { $Out = "screencraft_$($version -replace '\.', '_').exe" }
 $exe = (Resolve-Path "target\release\screencraft.exe").Path
 $cli = (Resolve-Path "target\release\screencraft-cli.exe").Path
+$desktop = (Resolve-Path "target\release\screencraft-desktop.exe").Path
 $ico = (Resolve-Path "assets\icons\icon.ico").Path
 $outPath = Join-Path (Get-Location) $Out
 
-& $makensis "/DVERSION=$version" "/DEXE_PATH=$exe" "/DCLI_PATH=$cli" "/DICON_PATH=$ico" "/DOUT_FILE=$outPath" "scripts\installer.nsi"
+& $makensis "/DVERSION=$version" "/DEXE_PATH=$exe" "/DCLI_PATH=$cli" "/DDESKTOP_PATH=$desktop" "/DICON_PATH=$ico" "/DOUT_FILE=$outPath" "scripts\installer.nsi"
 if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
 Write-Host ""
