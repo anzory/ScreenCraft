@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0-rc.2
+
+Windows x64 release candidate for the anzory fork. Update the desktop app and
+the MCP CLI together, then reconnect the MCP client.
+
+- **Recording geometry.** After the first frame, `start_recording` and
+  `get_recording_status` include the source type, available coordinates and
+  scale, encoded dimensions and configured FPS in `capture`. Repeated starts
+  and status checks keep the same geometry through finalization.
+- **Windows window capture.** The recorder uses a fixed region of the visible
+  desktop. Moving the window leaves the crop in place. The setup and recording
+  responses warn that overlapping windows can appear in the video.
+- **MCP guidance.** Tool descriptions recommend checking the source and any
+  warnings before recording. [Coordinate systems and example](mcp/README.md#recording-geometry).
+
 ## 0.5.0-rc.1
 
 Local release candidate for the anzory fork on Windows x64. See the [package

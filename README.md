@@ -14,7 +14,7 @@
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-native-0EA5C6?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <img alt="Version 0.5.0-rc.1" src="https://img.shields.io/badge/version-0.5.0--rc.1-5b6ee1?style=flat-square">
+  <img alt="Version 0.5.0-rc.2" src="https://img.shields.io/badge/version-0.5.0--rc.2-5b6ee1?style=flat-square">
   <img alt="Windows release candidate" src="https://img.shields.io/badge/Windows-release%20candidate-d69e2e?style=flat-square">
   <img alt="Pure Rust engines" src="https://img.shields.io/badge/engines-Rust%20%2B%20wgpu-2f9a72?style=flat-square">
 </p>
@@ -109,15 +109,15 @@ software codecs are deterministic. ScreenCraft bundles **no H.264 codec**; see [
 
 ### Windows x64 release candidate
 
-ScreenCraft 0.5.0-rc.1 is a local Windows 10 and 11 x64 release candidate from
+ScreenCraft 0.5.0-rc.2 is a local Windows 10 and 11 x64 release candidate from
 the [anzory/ScreenCraft fork](https://github.com/anzory/ScreenCraft). Get the
 files from the local release handoff. The upstream website serves upstream builds.
 The release candidate has the upstream update check disabled.
 
 | File | Use |
 | --- | --- |
-| `ScreenCraft-0.5.0-rc.1-Windows-x64.exe` | Per-user installer. The default destination is `%LOCALAPPDATA%\Programs\ScreenCraft`. SmartScreen may warn about the unsigned installer. |
-| `ScreenCraft-0.5.0-rc.1-Windows-x64-Portable.zip` | Extract all files into one directory and run `screencraft.exe` there. |
+| `ScreenCraft-0.5.0-rc.2-Windows-x64.exe` | Per-user installer. The default destination is `%LOCALAPPDATA%\Programs\ScreenCraft`. SmartScreen may warn about the unsigned installer. |
+| `ScreenCraft-0.5.0-rc.2-Windows-x64-Portable.zip` | Extract all files into one directory and run `screencraft.exe` there. |
 | `SHA256SUMS.txt` | Compare the package hashes against the results from PowerShell's `Get-FileHash -Algorithm SHA256`. |
 
 Both packages include the native CLI, publisher, private desktop demo, synthetic
@@ -130,6 +130,8 @@ without Python or an external FFmpeg executable.
   screen rectangle, including overlapping windows.
 - Set up the installed CLI in Codex for capture controls, screenshots, markers,
   guided exports and synthetic checks. Recording requires explicit app permission.
+  Check `get_capture_setup` before recording. Start and status return the
+  [recording geometry](mcp/README.md#recording-geometry) resolved at startup.
   The synthetic Windows bench works while the app is closed and uses generated
   audio and optional loopback MJPEG. [Codex and MCP setup](mcp/README.md#windows)
 - Connect a cooperating application on an inactive Win32 desktop. The experimental
@@ -152,7 +154,7 @@ packaging.
 powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -ReleaseDir dist
 ```
 
-This creates a new `dist\0.5.0-rc.1` directory with both packages and
+This creates a new `dist\0.5.0-rc.2` directory with both packages and
 `SHA256SUMS.txt`. Choose a different parent directory to keep multiple builds.
 
 ### Upstream macOS downloads
