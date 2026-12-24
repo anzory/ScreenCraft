@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.5.0-rc.1
+
+Local release candidate for the anzory fork on Windows x64. See the [package
+names and installation instructions](README.md#windows-x64-release-candidate).
+
+- **Native MCP.** The installed CLI provides optional desktop capture controls,
+  screenshots, recording markers, and editable guided variants with rendered
+  videos and covers. Desktop capture requires **Allow agent recording**.
+- **Screenshots.** Save a PNG from the recorder or MCP. Capture a still at a
+  recording marker or export a frame from an open recording.
+- **Camera and audio.** Finish writing accepted camera frames on stop. Timestamp
+  device audio by sample count and correct drift during resampling.
+- **Project saves.** Refuse to overwrite incompatible, externally changed or
+  deleted project files. Save laser pointer style, color and size with edits.
+- **Live publishing.** The native publisher supports single-viewer loopback WebRTC
+  and MJPEG, RTMP(S), SRT caller mode and the OBS Virtual Camera driver. Local
+  recording can run alongside the stream. MCP requires separate permission for
+  the selected profile.
+- **Experimental private desktop capture.** A cooperating application on an
+  inactive Win32 desktop can publish its canvas. The user connects it in
+  ScreenCraft and can grant MCP capture for that connection.
+- **Synthetic Windows benchmarks.** Run simulated audio checks and optional
+  loopback MJPEG with the desktop app closed. The helper uses Windows job limits
+  for CPU, memory and elapsed time.
+- **Windows packaging.** The per-user installer and portable ZIP include matching
+  native helpers and app-local Visual C++ libraries. The handoff includes SHA-256
+  checksums.
 
 - **Capture areas through MCP.** On Windows and macOS, an allowed MCP client can list
   displays and select an exact rectangle in pixels before starting a recording.
@@ -8,7 +34,7 @@
   MCP client when that list changes.
 
 - **Jump cuts.** *Auto jump cuts* finds the pauses in your speech and switches those stretches off:
-  they stay on the timeline, greyed out, but playback skips them and the export leaves them out.
+  those stretches stay on the timeline in grey. Playback and export skip them.
   Drag a jump cut's edges to adjust it, press X to switch any clip on or off, and *Turn all jump cuts
   off* brings everything back.
 - **Talking-head videos.** A new *Camera* capture mode records only the camera (no screen) and the

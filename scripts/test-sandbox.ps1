@@ -31,8 +31,13 @@ try {
     }
     $version = & "$root\screencraft-cli.exe" --version
     Record-Check "CLI exit $LASTEXITCODE"
-    if ($LASTEXITCODE -ne 0 -or $version -notmatch 'screencraft-cli') { throw 'CLI failed' }
+    $expected = (Get-Item 'C:\ScreenCraftInput\setup.exe').VersionInfo.ProductVersion
+    if ($LASTEXITCODE -ne 0 -or !$expected -or $version -ne "screencraft-cli $expected") { throw 'CLI version mismatch' }
     Record-Check $version
+    $bench = & "$root\screencraft-bench.exe" --seconds 2 --stream | Out-String | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $bench.status -ne 'passed' -or $bench.version -ne $expected -or
+        $bench.mjpeg.verified_frames -ne 4) { throw 'Packaged bench failed' }
+    Record-Check "Bench $expected passed with four MJPEG frames"
     $report = & "$root\screencraft-desktop.exe" --seconds 3 --fps 15 | Select-Object -Last 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or -not $report.desktop_handle_closed -or -not $report.pixel_checks_passed -or -not $report.input_desktop_unchanged) { throw 'Desktop failed' }
     Record-Check "Private desktop passed with $($report.frames) frames"

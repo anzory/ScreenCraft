@@ -55,8 +55,12 @@ UninstallIcon "${ICON_PATH}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "${VERSION}.0"
+!ifndef NUMERIC_VERSION
+  !define NUMERIC_VERSION "${VERSION}.0"
+!endif
+VIProductVersion "${NUMERIC_VERSION}"
 VIAddVersionKey "ProductName" "ScreenCraft"
+VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "ScreenCraft installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "MIT License"

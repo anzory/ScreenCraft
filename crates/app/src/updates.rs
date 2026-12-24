@@ -14,8 +14,8 @@ const ALLOWED_PREFIX: &str = "https://screencraft.mdnlabs.dev/";
 const ALLOWED_FALLBACK: &str = "https://getscreencraft.pages.dev/";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The update check is offered on macOS and Windows.
-pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+/// The upstream feed cannot offer upgrades for a fork release candidate.
+pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows")) && env!("CARGO_PKG_VERSION_PRE").is_empty();
 
 #[derive(Deserialize)]
 struct Manifest {

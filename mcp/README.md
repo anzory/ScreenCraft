@@ -14,15 +14,36 @@ recording belongs to the desktop app and continues between calls and if the clie
 
 ## Windows
 
-The per-user installer ships the CLI beside ScreenCraft. To register that installation
-with Codex from PowerShell:
+The [fork's Windows x64 release candidate](../README.md#windows-x64-release-candidate)
+ships the CLI beside ScreenCraft in both the per-user installer and portable ZIP.
+Register the installed CLI in Codex from PowerShell.
 
 ```powershell
-codex mcp add screencraft -- (Join-Path $env:LOCALAPPDATA 'Programs\ScreenCraft\screencraft-cli.exe') mcp
+$screenCraftCli = Join-Path $env:LOCALAPPDATA 'Programs\ScreenCraft\screencraft-cli.exe'
+codex mcp add screencraft -- $screenCraftCli mcp
+codex mcp get screencraft
 ```
 
-For a source checkout, install the native build prerequisites in the [main README](../README.md#install)
-and run from the repository root:
+For the portable ZIP, set `$screenCraftCli` to the absolute path of
+`screencraft-cli.exe` in the extracted folder. Keep all the native helpers
+beside it. If Codex already has a `screencraft` entry for another installation,
+use a different server name or remove that entry before running `codex mcp add`.
+Start a new Codex session after registration.
+
+With the desktop app closed, ask Codex to call `list_bench_scenarios`, run
+`start_bench` with `{"scenario":"audio","seconds":5}`, poll
+`get_bench_status` with the returned ID, then retrieve `get_bench_report`.
+For the optional synthetic video check, select `audio_mjpeg`. Both scenarios
+run without recorder or stream permission.
+
+For desktop capture, open ScreenCraft, choose the source and inputs, then
+enable **Allow agent recording**. A private desktop connection and a live
+profile each require their own grant when used from MCP. The tool list follows
+the running app's capabilities. [Private desktop](#private-desktop-on-windows)
+· [Live output](#live-output)
+
+For a source checkout, install the native prerequisites and run these commands
+from the repository root. [Windows source build](../README.md#windows-source-build)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1 -AppOnly
@@ -30,7 +51,7 @@ codex mcp add screencraft -- (Resolve-Path .\target\release\screencraft-cli.exe)
 Start-Process .\target\release\screencraft.exe
 ```
 
-## macOS and Linux
+## macOS and Linux source setup
 
 The macOS bundle ships the CLI at `ScreenCraft.app/Contents/MacOS/screencraft-cli`.
 Grant Screen Recording permission to ScreenCraft. On Linux, complete the desktop

@@ -5677,7 +5677,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "base64",
  "cpal",
@@ -5707,7 +5707,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-audio"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "cpal",
  "symphonia",
@@ -5715,7 +5715,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-bench"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "screencraft-audio",
  "serde_json",
@@ -5725,7 +5725,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-capture"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "ashpd",
  "core-foundation 0.10.1",
@@ -5746,7 +5746,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-cli"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "rmcp",
  "schemars",
@@ -5758,7 +5758,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-control"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "dirs",
  "libc",
@@ -5771,7 +5771,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-core"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5779,7 +5779,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-desktop"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "serde_json",
  "uuid",
@@ -5788,7 +5788,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-encode"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "audiopus",
  "env-libvpx-sys",
@@ -5799,7 +5799,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-engine"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "color_quant",
  "crossbeam-channel",
@@ -5816,7 +5816,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-render"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "base64",
  "bytemuck",
@@ -5831,7 +5831,7 @@ dependencies = [
 
 [[package]]
 name = "screencraft-stream"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 dependencies = [
  "anyhow",
  "async-stream",

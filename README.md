@@ -14,15 +14,15 @@
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-native-0EA5C6?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-5b6ee1?style=flat-square">
-  <img alt="Status: early alpha" src="https://img.shields.io/badge/status-early%20alpha-d69e2e?style=flat-square">
+  <img alt="Version 0.5.0-rc.1" src="https://img.shields.io/badge/version-0.5.0--rc.1-5b6ee1?style=flat-square">
+  <img alt="Windows release candidate" src="https://img.shields.io/badge/Windows-release%20candidate-d69e2e?style=flat-square">
   <img alt="Pure Rust engines" src="https://img.shields.io/badge/engines-Rust%20%2B%20wgpu-2f9a72?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="https://screencraft.mdnlabs.dev/download"><b>Download for macOS</b></a> ·
-  <a href="https://screencraft.mdnlabs.dev/download"><b>Download for Windows</b></a> ·
-  <a href="https://screencraft.mdnlabs.dev">Website</a> ·
+  <a href="#windows-x64-release-candidate"><b>Windows x64 release candidate</b></a> ·
+  <a href="mcp/README.md#windows">Codex setup</a> ·
+  <a href="https://screencraft.mdnlabs.dev">Upstream website</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -91,7 +91,8 @@ The recorder bar:
   never leaves the machine), SRT import / export, TikTok / classic / minimal styles.
 - **Transitions** at cuts: dissolve, fade, flash, blur, slide, zoom.
 - **Audio:** levels, **music** clips with fades and ducking under speech, and click / typing **sound effects**.
-- **Crop, aspect ratio, presets, undo / redo, raw-file access and an update check.**
+- **Crop, aspect ratio, presets, undo / redo and raw-file access.**
+- **Laser pointer.** Choose **Laser** in the cursor panel and adjust its color and size.
 
 **Export**
 | Format | Video | Audio |
@@ -106,7 +107,55 @@ software codecs are deterministic. ScreenCraft bundles **no H.264 codec**; see [
 
 ## Install
 
-### macOS
+### Windows x64 release candidate
+
+ScreenCraft 0.5.0-rc.1 is a local Windows 10 and 11 x64 release candidate from
+the [anzory/ScreenCraft fork](https://github.com/anzory/ScreenCraft). Get the
+files from the local release handoff. The upstream website serves upstream builds.
+The release candidate has the upstream update check disabled.
+
+| File | Use |
+| --- | --- |
+| `ScreenCraft-0.5.0-rc.1-Windows-x64.exe` | Per-user installer. The default destination is `%LOCALAPPDATA%\Programs\ScreenCraft`. SmartScreen may warn about the unsigned installer. |
+| `ScreenCraft-0.5.0-rc.1-Windows-x64-Portable.zip` | Extract all files into one directory and run `screencraft.exe` there. |
+| `SHA256SUMS.txt` | Compare the package hashes against the results from PowerShell's `Get-FileHash -Algorithm SHA256`. |
+
+Both packages include the native CLI, publisher, private desktop demo, synthetic
+benchmark helper and app-local x64 Visual C++ runtime. The live publisher runs
+without Python or an external FFmpeg executable.
+
+- Use the recorder and editor for display, window, area or camera capture and
+  editable projects. Windows screen capture uses DXGI Desktop Duplication and
+  system audio uses WASAPI loopback. Ordinary window capture records the visible
+  screen rectangle, including overlapping windows.
+- Set up the installed CLI in Codex for capture controls, screenshots, markers,
+  guided exports and synthetic checks. Recording requires explicit app permission.
+  The synthetic Windows bench works while the app is closed and uses generated
+  audio and optional loopback MJPEG. [Codex and MCP setup](mcp/README.md#windows)
+- Connect a cooperating application on an inactive Win32 desktop. The experimental
+  source receives only the published canvas and has no local audio or input
+  overlays. MCP access requires a grant for the current connection.
+  [Private desktop guide](private_desktop/README.md)
+- Use **Live…** for single-viewer local WebRTC or MJPEG, RTMP(S), SRT caller
+  output or the OBS Virtual Camera driver. SRT accepts a public host and port.
+  MCP publishing requires a separate grant for the selected profile.
+  [Live output guide](streaming/README.md)
+
+### Windows source build
+
+Build with Rust (MSVC toolchain, *Desktop development with C++*), CMake, LLVM and
+NSIS. The development packaging script writes a per-user installer and an
+adjacent portable ZIP. Use `-AppOnly` to build the app and native helpers without
+packaging.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -ReleaseDir dist
+```
+
+This creates a new `dist\0.5.0-rc.1` directory with both packages and
+`SHA256SUMS.txt`. Choose a different parent directory to keep multiple builds.
+
+### Upstream macOS downloads
 
 **One-line install (no macOS security prompt):**
 
@@ -114,7 +163,7 @@ software codecs are deterministic. ScreenCraft bundles **no H.264 codec**; see [
 curl -fsSL https://screencraft.mdnlabs.dev/install.sh | bash
 ```
 
-Or download `screencraft_<version>.dmg` from the [download page](https://screencraft.mdnlabs.dev/download),
+Or download `screencraft_<version>.dmg` from the [upstream download page](https://screencraft.mdnlabs.dev/download),
 open it and drag **ScreenCraft** onto **Applications**. The app is ad-hoc signed (not notarised), so
 macOS blocks it the first time: **System Settings → Privacy & Security → Open Anyway**, or
 `xattr -dr com.apple.quarantine /Applications/ScreenCraft.app`.
@@ -131,29 +180,7 @@ Requires macOS 15 (Sequoia) or newer; developed on Apple silicon.
 macOS applies Screen Recording after a restart. The bundle is signed with a stable identity, so
 permissions survive rebuilds.
 
-### Windows
-
-Download `screencraft_<version>.exe` from the [download page](https://screencraft.mdnlabs.dev/download).
-It installs per user into `%LOCALAPPDATA%\Programs\ScreenCraft`. Capture uses DXGI Desktop
-Duplication, system audio is a WASAPI loopback. The installer is unsigned, so SmartScreen may warn.
-
-Build with Rust (MSVC toolchain, *Desktop development with C++*), CMake, LLVM and NSIS.
-The script produces a per-user installer (`screencraft_0_4_0.exe`) and portable
-archive (`screencraft_0_4_0.zip`). Extract all files into one directory before
-starting the portable app. Both packages include the app-local x64 Visual C++
-runtime from Visual Studio Build Tools. Neither package needs a Python installation.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
-```
-
-With Windows Sandbox enabled, run
-`./scripts/test-windows-installer.ps1 -Installer ./screencraft_0_4_0.exe`
-to check installation, startup, native helpers and uninstall in a disposable
-guest with networking disabled. The script compares the installed binaries
-against the local release build.
-
-### Linux
+### Linux source build
 
 Build from source (needs `xdg-desktop-portal` with a ScreenCast backend and PipeWire at runtime):
 
@@ -171,7 +198,7 @@ normal applications), so click-based auto-zoom needs an X11 session.
 ### Build from source (macOS)
 
 ```bash
-git clone https://github.com/MarshallNickolauson/ScreenCraft.git
+git clone --recurse-submodules https://github.com/anzory/ScreenCraft.git
 cd ScreenCraft
 ./scripts/bundle.sh --install     # builds a release app and copies it to ~/Applications
 open ~/Applications/ScreenCraft.app
@@ -179,7 +206,7 @@ open ~/Applications/ScreenCraft.app
 
 Needs [Rust](https://rustup.rs), CMake and the Xcode command line tools. If `libvpx` is installed
 (`brew install libvpx`) the bundle is built with VP9 export. `./scripts/dmg.sh` also builds the
-installer, `screencraft_0_4_0.dmg` (named after the version, like the Windows installer).
+installer, with the version in the filename.
 
 ## Using it
 

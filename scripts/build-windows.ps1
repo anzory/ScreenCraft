@@ -11,11 +11,24 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -AppOnly
 #   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Out custom-name.exe
-# The installer is named after the version (0.4.0 -> screencraft_0_4_0.exe), like the macOS .dmg.
-param([string]$Out = "", [switch]$AppOnly)
+#   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -ReleaseDir dist
+# -ReleaseDir creates a new versioned directory with an installer, portable ZIP and checksums.
+param([string]$Out = "", [switch]$AppOnly, [string]$ReleaseDir = "")
 
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
+if ($ReleaseDir -and ($Out -or $AppOnly)) { throw "Use -ReleaseDir by itself" }
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
+if ($version -notmatch '^(\d+\.\d+\.\d+)(?:-rc\.\d+)?$') { throw "Unsupported Windows package version $version" }
+# Windows VERSIONINFO has four numeric fields. Keep the full SemVer in the text fields.
+$numericVersion = "$($Matches[1]).0"
+if ($ReleaseDir) {
+    $folder = Join-Path $ReleaseDir $version
+    if (Test-Path -LiteralPath $folder) { throw "Release directory already exists: $folder" }
+    if ($env:CARGO_BUILD_TARGET -or $env:CARGO_TARGET_DIR -or (& rustc -vV) -notcontains 'host: x86_64-pc-windows-msvc') {
+        throw "Release packaging requires native Windows x64 MSVC and the default target directory"
+    }
+}
 
 # Load the Visual Studio C++ environment (INCLUDE/LIB/PATH) even when this isn't a
 # "Developer PowerShell".
@@ -52,15 +65,14 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 
 $packages = @('screencraft', 'screencraft-cli', 'screencraft-desktop', 'screencraft-stream', 'screencraft-bench')
-$buildArgs = @('build', '--locked', '--release')
+$buildArgs = @('build', '--locked', '--release', '--jobs', '1')
+if ($ReleaseDir) { $buildArgs += @('--target-dir', 'target') }
 foreach ($package in $packages) {
     $buildArgs += @('-p', $package, '--bin', $package)
 }
 & cargo @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 if ($AppOnly) { return }
-
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
 
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
 if (-not $makensis) {
@@ -86,15 +98,29 @@ if (-not $crt) { throw "Install the x64 MSVC redistributable files from Visual S
 $runtime = @((Resolve-Path "$crt\vcruntime140.dll").Path, (Resolve-Path "$crt\msvcp140.dll").Path)
 if (Test-Path "$crt\vcruntime140_1.dll") { $runtime += "$crt\vcruntime140_1.dll" }
 $ico = (Resolve-Path "assets\icons\icon.ico").Path
-$outPath = Join-Path (Get-Location) $Out
+if ($ReleaseDir) {
+    $reported = & $cli --version
+    if ($LASTEXITCODE -ne 0 -or $reported -ne "screencraft-cli $version") { throw "Unexpected CLI version: $reported" }
+    $folder = (New-Item -ItemType Directory -Path $folder).FullName
+    $outPath = Join-Path $folder "ScreenCraft-$version-Windows-x64.exe"
+} else {
+    $outPath = Join-Path (Get-Location) $Out
+}
 
-& $makensis "/DVERSION=$version" "/DEXE_PATH=$exe" "/DCLI_PATH=$cli" "/DDESKTOP_PATH=$desktop" "/DSTREAM_PATH=$stream" "/DBENCH_PATH=$bench" "/DCRT_PATH=$crt" "/DICON_PATH=$ico" "/DOUT_FILE=$outPath" "scripts\installer.nsi"
+& $makensis "/DVERSION=$version" "/DNUMERIC_VERSION=$numericVersion" "/DEXE_PATH=$exe" "/DCLI_PATH=$cli" "/DDESKTOP_PATH=$desktop" "/DSTREAM_PATH=$stream" "/DBENCH_PATH=$bench" "/DCRT_PATH=$crt" "/DICON_PATH=$ico" "/DOUT_FILE=$outPath" "scripts\installer.nsi"
 if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+if ((Get-Item -LiteralPath $outPath).VersionInfo.ProductVersion -ne $version) { throw "Incorrect installer version" }
 
 Write-Host ""
 $portable = [IO.Path]::ChangeExtension($outPath, 'zip')
+if ($ReleaseDir) { $portable = Join-Path $folder "ScreenCraft-$version-Windows-x64-Portable.zip" }
 $files = @($exe, $cli, $desktop, $stream, $bench, "LICENSE", "THIRD-PARTY-NOTICES.md") + $runtime
 Compress-Archive -LiteralPath $files -DestinationPath $portable -Force
+if ($ReleaseDir) {
+    Get-FileHash -LiteralPath @($outPath, $portable) -Algorithm SHA256 |
+        ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))" } |
+        Set-Content -LiteralPath (Join-Path $folder 'SHA256SUMS.txt') -Encoding Ascii
+}
 Write-Host "Portable bundle $portable"
 Write-Host "Built $outPath"
 Write-Host "SHA-256: $((Get-FileHash $outPath -Algorithm SHA256).Hash)"

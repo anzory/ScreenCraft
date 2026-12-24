@@ -650,19 +650,19 @@ fn about(st: &mut EditorState, ctx: &egui::Context) {
                 h2(ui, "Privacy");
                 card(ui, false, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    ui.add(egui::Label::new(egui::RichText::new("ScreenCraft works on your computer. Your recordings, screen, camera, microphone, cursor data and captions are never uploaded. There are no accounts, no analytics and no telemetry.").size(13.0).color(LABEL)).wrap());
-                    para(ui, if updates::SUPPORTED { "Two things use the network, and only these:" } else { "One thing uses the network, and only when you ask:" });
+                    ui.add(egui::Label::new(egui::RichText::new("ScreenCraft saves recordings and edits locally. There are no accounts, analytics or telemetry.").size(13.0).color(LABEL)).wrap());
+                    para(ui, "•  Live streaming. Starting a remote stream sends the selected video and enabled audio to the configured destination. Local viewers use this computer only.");
                     if updates::SUPPORTED {
                         para(ui, "•  Update check. At startup (you can turn it off above) ScreenCraft requests one small file from screencraft.mdnlabs.dev to see whether a newer version exists. The request contains the app version and nothing else about you. The site is served by Cloudflare, which, like any web host, sees the IP address of a request. If you press Download, ScreenCraft fetches the installer from the same site and saves it to your Downloads folder.");
                     }
-                    para(ui, "•  Caption models. Only if you ask to generate captions, a speech model file is downloaded once from Hugging Face. Your audio is never sent anywhere; recognition runs on your machine.");
+                    para(ui, "•  Caption models. Generating captions downloads a speech model once from Hugging Face. Speech recognition runs locally.");
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 14.0;
                         for (t, u) in [
-                            ("Privacy policy", "https://screencraft.mdnlabs.dev/privacy"),
-                            ("What is stored and where", "https://screencraft.mdnlabs.dev/docs/privacy-and-data"),
-                            ("Third-party notices", "https://screencraft.mdnlabs.dev/third-party-notices"),
-                            ("Source code (MIT)", "https://github.com/MarshallNickolauson/ScreenCraft"),
+                            ("Upstream privacy policy", "https://screencraft.mdnlabs.dev/privacy"),
+                            ("Upstream data guide", "https://screencraft.mdnlabs.dev/docs/privacy-and-data"),
+                            ("Upstream third-party notices", "https://screencraft.mdnlabs.dev/third-party-notices"),
+                            ("Source code (MIT)", "https://github.com/anzory/ScreenCraft"),
                         ] {
                             if ui.add(egui::Label::new(egui::RichText::new(t).size(12.5).color(ACCENT_2)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 let _ = open_url(u);
