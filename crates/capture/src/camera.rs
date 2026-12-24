@@ -5,14 +5,38 @@ use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{ApiBackend, CameraIndex, RequestedFormat, RequestedFormatType, Resolution};
 use nokhwa::Camera;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 /// Fans one camera stream out to the live preview and (while recording) the recorder.
 #[derive(Default)]
 pub struct CameraHub {
-    subs: std::sync::Mutex<Vec<std::sync::mpsc::SyncSender<Arc<CamFrame>>>>,
-    latest: std::sync::Mutex<Option<Arc<CamFrame>>>,
+    subs: Mutex<Vec<CameraSubscriber>>,
+    latest: Mutex<Option<Arc<CamFrame>>>,
+}
+
+struct CameraSubscriber {
+    token: Option<Arc<()>>,
+    sender: SyncSender<Arc<CamFrame>>,
+}
+
+/// Detaches one receiver from the camera hub when dropped.
+pub struct CameraSubscription {
+    hub: Weak<CameraHub>,
+    token: Arc<()>,
+}
+
+impl Drop for CameraSubscription {
+    fn drop(&mut self) {
+        if let Some(hub) = self.hub.upgrade() {
+            // Publishing uses the same lock, so the receiver can drain a finite queue
+            // once its sole sender has been removed.
+            hub.subs.lock().unwrap().retain(|sub| {
+                !sub.token.as_ref().is_some_and(|token| Arc::ptr_eq(token, &self.token))
+            });
+        }
+    }
 }
 
 impl CameraHub {
@@ -24,7 +48,9 @@ impl CameraHub {
         let f = Arc::new(f);
         *self.latest.lock().unwrap() = Some(f.clone());
         // a slow subscriber drops frames rather than stalling the camera
-        self.subs.lock().unwrap().retain(|s| !matches!(s.try_send(f.clone()), Err(std::sync::mpsc::TrySendError::Disconnected(_))));
+        self.subs.lock().unwrap().retain(|sub| {
+            !matches!(sub.sender.try_send(f.clone()), Err(TrySendError::Disconnected(_)))
+        });
     }
 
     pub fn latest(&self) -> Option<Arc<CamFrame>> {
@@ -35,10 +61,18 @@ impl CameraHub {
         *self.latest.lock().unwrap() = None;
     }
 
-    pub fn subscribe(&self, capacity: usize) -> std::sync::mpsc::Receiver<Arc<CamFrame>> {
-        let (tx, rx) = std::sync::mpsc::sync_channel(capacity);
-        self.subs.lock().unwrap().push(tx);
+    pub fn subscribe(&self, capacity: usize) -> Receiver<Arc<CamFrame>> {
+        let (sender, rx) = mpsc::sync_channel(capacity);
+        self.subs.lock().unwrap().push(CameraSubscriber { token: None, sender });
         rx
+    }
+
+    /// Dropping the subscription closes the channel and leaves queued frames ready to receive.
+    pub fn subscribe_scoped(self: &Arc<Self>, capacity: usize) -> (CameraSubscription, Receiver<Arc<CamFrame>>) {
+        let (sender, rx) = mpsc::sync_channel(capacity);
+        let token = Arc::new(());
+        self.subs.lock().unwrap().push(CameraSubscriber { token: Some(token.clone()), sender });
+        (CameraSubscription { hub: Arc::downgrade(self), token }, rx)
     }
 }
 
@@ -222,5 +256,47 @@ pub fn start(id: Option<&str>, preset: CamPreset, mut on_frame: impl FnMut(CamFr
         Ok(Ok(())) => Ok(CameraStream { stop, join: Some(join) }),
         Ok(Err(e)) => Err(e),
         Err(_) => Err("the camera did not start in time".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn frame(value: u8) -> CamFrame {
+        CamFrame { width: 1, height: 1, rgb: vec![value; 3], at: Instant::now() }
+    }
+
+    #[test]
+    fn scoped_subscription_drains_while_camera_keeps_publishing() {
+        let hub = CameraHub::new();
+        let (recording, recorded) = hub.subscribe_scoped(8);
+        for value in 0..8 {
+            hub.publish(frame(value));
+        }
+        let preview = hub.subscribe(1);
+        let (_other, other) = hub.subscribe_scoped(1);
+        let (stop, running) = mpsc::channel::<()>();
+        let publisher_hub = hub.clone();
+        let publisher = std::thread::spawn(move || {
+            while running.try_recv() == Err(mpsc::TryRecvError::Empty) {
+                publisher_hub.publish(frame(8));
+                std::thread::yield_now();
+            }
+        });
+        let timeout = Duration::from_secs(5);
+        assert_eq!(preview.recv_timeout(timeout).unwrap().rgb[0], 8);
+
+        drop(recording);
+        for value in 0..8 {
+            assert_eq!(recorded.recv_timeout(timeout).unwrap().rgb[0], value);
+        }
+        assert!(matches!(recorded.recv_timeout(timeout), Err(mpsc::RecvTimeoutError::Disconnected)));
+        assert_eq!(other.recv_timeout(timeout).unwrap().rgb[0], 8);
+        assert_eq!(preview.recv_timeout(timeout).unwrap().rgb[0], 8);
+        assert_eq!(hub.latest().unwrap().rgb[0], 8);
+        drop(stop);
+        publisher.join().unwrap();
     }
 }
