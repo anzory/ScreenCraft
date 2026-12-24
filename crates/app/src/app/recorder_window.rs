@@ -99,7 +99,7 @@ fn floating(work: Rect, size: Vec2, anchor: Option<Rect>) -> Pos2 {
 // Win32 handles negative origins, detached displays, taskbars and mixed DPI here.
 // Never wait for the capture backend's asynchronous display enumeration.
 #[cfg(windows)]
-fn native_work(hwnd: Option<isize>, saved: Option<RecorderPlacement>, scale: f32) -> Option<Rect> {
+pub(super) fn native_work(hwnd: Option<isize>, saved: Option<RecorderPlacement>, scale: f32) -> Option<Rect> {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,

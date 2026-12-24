@@ -11,8 +11,9 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use screencraft_control::{
-    CaptureArea, ControlCapabilities, DisplayList, GuidedExportParams, GuidedExportResult,
-    ListDisplaysParams, RecordingCapture, Request, GUIDED_EXPORT_TOOL,
+    CaptureArea, CaptureSetup, CaptureWindow, ControlCapabilities, DisplayList, GuidedExportParams,
+    GuidedExportResult, ListDisplaysParams, ListWindowsParams, RecordingCapture, Request, WindowList,
+    GUIDED_EXPORT_TOOL,
     CONTROL_PROTOCOL_VERSION, RECORDING_TOOLS,
 };
 use serde::de::DeserializeOwned;
@@ -352,6 +353,31 @@ impl RecordingServer {
     ) -> Result<Json<CaptureArea>, String> {
         run_request("set_capture_area", Request::SetCaptureArea(area), context).await
     }
+
+    /// List windows on Windows and macOS with IDs and global logical bounds. Use a query to limit exposure to sensitive, untrusted window titles. Minimized windows are listed on Windows only. Requires agent-recording consent and is unavailable in private mode.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn list_windows(
+        &self,
+        Parameters(params): Parameters<ListWindowsParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<WindowList>, String> {
+        run_request("list_windows", Request::ListWindows(params), context).await
+    }
+
+    /// Select a window for capture while idle. Send its PID when available to guard against reused IDs. Selection leaves focus and minimized state unchanged. Restore a minimized window manually and check source_error before capture. Windows recordings use a fixed crop of the visible desktop, including any overlapping windows. Requires agent-recording consent and is unavailable in private mode.
+    #[tool(annotations(
+        read_only_hint = false,
+        destructive_hint = true,
+        idempotent_hint = true,
+        open_world_hint = false
+    ))]
+    async fn set_capture_window(
+        &self,
+        Parameters(window): Parameters<CaptureWindow>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<CaptureSetup>, String> {
+        run_request("set_capture_window", Request::SetCaptureWindow(window), context).await
+    }
 }
 
 impl RecordingServer {
@@ -629,7 +655,13 @@ mod tests {
         assert!(router.get("take_screenshot").is_some());
         assert!(router.get("export_marker_screenshots").is_some());
         for name in screencraft_control::STREAM_TOOLS { assert!(router.get(name).is_some()); }
-        assert_eq!(router.list_all().len(), 11 + screencraft_control::STREAM_TOOLS.len() + bench::TOOLS.len());
+        assert_eq!(
+            router.list_all().len(),
+            9 + screencraft_control::CAPTURE_AREA_TOOLS.len()
+                + screencraft_control::CAPTURE_WINDOW_TOOLS.len()
+                + screencraft_control::STREAM_TOOLS.len()
+                + bench::TOOLS.len()
+        );
         for name in ["start_recording", "get_recording_status", "stop_recording"] {
             let tool = router.get(name).unwrap();
             let output = tool.output_schema.as_ref().unwrap();
@@ -673,6 +705,33 @@ mod tests {
         assert!(!offline.visible("start_stream", true));
         assert!(!incompatible.visible("start_recording", true));
         assert_eq!(router.get("start_bench").unwrap().input_schema["additionalProperties"], false);
+    }
+
+    #[test]
+    fn window_tools_describe_their_arguments_results_and_effects() {
+        let router = RecordingServer::tool_router();
+        let list = router.get("list_windows").unwrap();
+        assert_eq!(list.input_schema["additionalProperties"], false);
+        assert!(!list.input_schema.contains_key("required"));
+        assert!(list.input_schema["properties"].get("query").is_some());
+        let annotations = list.annotations.as_ref().unwrap();
+        assert_eq!(annotations.read_only_hint, Some(true));
+        assert_eq!(annotations.open_world_hint, Some(false));
+        let output = list.output_schema.as_ref().unwrap();
+        assert_eq!(output["properties"]["windows"]["type"], "array");
+
+        let select = router.get("set_capture_window").unwrap();
+        assert_eq!(select.input_schema["additionalProperties"], false);
+        assert_eq!(select.input_schema["required"], rmcp::serde_json::json!(["window_id"]));
+        assert_eq!(select.input_schema["properties"]["window_id"]["type"], "integer");
+        assert!(select.input_schema["properties"].get("process_id").is_some());
+        let annotations = select.annotations.as_ref().unwrap();
+        assert_eq!(annotations.read_only_hint, Some(false));
+        assert_eq!(annotations.destructive_hint, Some(true));
+        assert_eq!(annotations.idempotent_hint, Some(true));
+        assert_eq!(annotations.open_world_hint, Some(false));
+        let output = select.output_schema.as_ref().unwrap();
+        assert!(output["properties"].get("source_error").is_some());
     }
 
     #[test]

@@ -68,6 +68,11 @@ Cursor and camera-motion settings:
   inputs, output quality and projects. Use **Back** or **Esc** to leave a picker.
   ScreenCraft remembers the window position and size. On Windows it checks the monitor's
   work area when restoring the window so the title bar stays accessible.
+- In **Window**, search by title, app or process ID. The list refreshes automatically.
+  Click a row and choose **Select**, or double-click it. **Esc** keeps the previous source.
+  Windows also lists inactive and minimized windows. Restore a minimized window manually
+  before capture. Keep it visible and uncovered throughout recording. The Windows recorder
+  captures a fixed desktop rectangle even when the window moves.
 - In **Area**, drag to select a rectangle. Press **Esc**, right-click or choose **Cancel**
   to dismiss the picker. Switching to another window also cancels the drag. After selection,
   press **Esc** in the idle recorder to clear the rectangle. Choose a new area before recording.

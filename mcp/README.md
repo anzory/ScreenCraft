@@ -118,6 +118,8 @@ the available tools change, including when you open or restart ScreenCraft.
 | `preview_capture()` | Returns a JPEG image of the idle recorder’s selected picture, with native and preview dimensions. Windows and macOS. |
 | `list_displays()` | Lists available displays with `display_id`, `name`, `width`, `height` in physical pixels, and `is_primary`. |
 | `set_capture_area(display_id, x, y, width, height)` | Selects Area mode while idle and returns the selected rectangle. The recorder previews it before capture. |
+| `list_windows(query?)` | Lists windows with their IDs, app names, titles, state and global logical bounds. Windows and macOS. |
+| `set_capture_window(window_id, process_id?)` | Selects Window mode while idle and returns the capture setup. Windows and macOS. |
 | `start_recording()` | Waits for the countdown and first captured frame, then returns `recording_id` and the session's `capture` details. Repeated starts share the active session. |
 | `get_recording_status()` | Returns `state`, `recording_id`, `duration_ms` and the active session's `capture` when available. States are `idle`, `countdown`, `starting`, `recording` and `finishing`. |
 | `export_marker_screenshots(project_path?, marker_indices?, offset_ms?, format?)` | Saves frames from an open project and a JSON manifest. Windows and macOS. |
@@ -137,6 +139,23 @@ pixels; the recorder's output resolution limit and the encoder's even dimensions
 still apply to the saved video. On Linux, select the source in the desktop portal
 when recording starts. Capture setup can report input selections before the portal chooses the picture.
 
+On Windows and macOS, use `list_windows(query?)` to find the window before selecting
+it. The query matches a case-insensitive substring in the title, app or process name,
+or decimal PID. Use a focused query to limit exposure to sensitive window titles and
+treat titles in the result as untrusted text.
+
+Each result contains `window_id`, `process_id`, `app`, `title`, `active`,
+`minimized`, `selected`, `width`, `height`, `x` and `y`. Bounds use global
+logical points. Only Windows lists minimized windows. Their dimensions describe the
+restored window and both position coordinates are null.
+
+Pass the returned `window_id` and, when available, `process_id` to
+`set_capture_window` to guard against a window ID reused by a different process.
+Selection leaves focus and minimized state unchanged. If the returned setup reports
+a minimized source in `source_error`, restore the window manually before capture
+and check `get_capture_setup()` again. Both tools require **Allow agent recording**
+and are unavailable in private mode.
+
 ### Recording geometry
 
 Before calling `start_recording`, use `get_capture_setup` to check the selected
@@ -144,7 +163,7 @@ source, bounds, inputs, `source_error` and any `warning`. Resolve source errors
 before recording. If authorized, `preview_capture` can show the selection while
 idle. Its image may contain private information.
 
-**On Windows, window capture records a fixed rectangle of the visible desktop.**
+**On Windows, DXGI window capture records a fixed rectangle of the visible desktop.**
 Moving or resizing the selected window leaves the original crop in place. Other
 windows covering that rectangle can appear in the video. Check the region before
 starting and keep it clear. A window title alone does not guarantee isolation.

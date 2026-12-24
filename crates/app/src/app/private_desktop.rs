@@ -14,6 +14,9 @@ pub(super) struct Panel {
 impl Panel {
     pub(super) fn check(&self, request: &Request) -> Result<(), &'static str> {
         match request {
+            Request::ListWindows(_) | Request::SetCaptureWindow(_) => {
+                Err("Leave Private desktop in ScreenCraft before accessing local windows")
+            }
             Request::SetCaptureArea(_) => {
                 Err("Select Display in ScreenCraft before changing a local area")
             }
@@ -233,6 +236,10 @@ mod tests {
         for allowed in [false, true] {
             panel.allowed = allowed;
             assert!(panel.check(&area).is_err());
+            assert!(panel.check(&Request::ListWindows(screencraft_control::ListWindowsParams { query: None })).is_err());
+            assert!(panel.check(&Request::SetCaptureWindow(screencraft_control::CaptureWindow {
+                window_id: 7, process_id: Some(11),
+            })).is_err());
             assert!(panel.check(&Request::Status).is_ok());
             assert!(panel
                 .check(&Request::Stop {

@@ -216,8 +216,12 @@ impl Recorder {
                 kit::font(12.5),
                 color,
             );
-            let response = if selected && mode == Mode::Window && !self.window_title.is_empty() {
-                response.on_hover_text(self.window_title.as_str())
+            let response = if selected && self.mode == Mode::Window && mode == Mode::Window {
+                if self.selected_window().is_some_and(|w| w.minimized) {
+                    response.on_hover_text(format!("{} · Restore before capture", self.window_title))
+                } else {
+                    response.on_hover_text(self.window_title.as_str())
+                }
             } else {
                 response
             };

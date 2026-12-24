@@ -11,6 +11,9 @@ use ::windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMW
 use ::windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use ::windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use ::windows::Win32::UI::WindowsAndMessaging::*;
+use std::collections::HashMap;
+
+mod window_icon;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Display {
@@ -99,9 +102,14 @@ pub fn display_of_window(hwnd: HWND) -> Option<Display> {
 #[derive(Clone, Debug)]
 pub struct WindowEntry {
     pub hwnd: HWND,
+    pub monitor: HMONITOR,
     pub title: String,
     pub app: String,
-    /// Physical frame without the invisible resize borders.
+    pub process_id: u32,
+    pub minimized: bool,
+    pub active: bool,
+    pub icon_rgba: Option<Vec<u8>>,
+    /// Physical frame, or the normal placement when the window is minimized.
     pub phys: (i32, i32, i32, i32),
 }
 
@@ -133,8 +141,70 @@ fn exe_name(pid: u32) -> String {
     }
 }
 
-/// Top-level windows worth recording: visible, titled, not cloaked (other virtual
-/// desktops, suspended UWP apps), not tool windows, not ours.
+fn window_process(hwnd: HWND) -> Result<u32, String> {
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || !IsWindow(Some(hwnd)).as_bool() {
+            return Err("The selected window is no longer available. Choose a window again.".into());
+        }
+        let exstyle = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if pid == std::process::id()
+            || hwnd == GetShellWindow()
+            || GetAncestor(hwnd, GA_ROOT) != hwnd
+            || !IsWindowVisible(hwnd).as_bool()
+            || exstyle & WS_EX_TOOLWINDOW.0 != 0
+        {
+            return Err("The selected window is unavailable for capture.".into());
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        if cloaked != 0 {
+            return Err("The selected window is hidden by the system. Show it on the current desktop.".into());
+        }
+    }
+    Ok(pid)
+}
+
+/// Re-check the live HWND before deriving capture geometry from it.
+pub fn validate_window(id: u32, process_id: Option<u32>) -> Result<(), String> {
+    let hwnd = HWND(id as usize as *mut core::ffi::c_void);
+    let pid = window_process(hwnd)?;
+    if process_id.is_some_and(|expected| expected != pid) {
+        return Err("The selected window changed. Choose a window again.".into());
+    }
+    if unsafe { IsIconic(hwnd).as_bool() } {
+        return Err("The selected window is minimized. Restore it before capturing.".into());
+    }
+    Ok(())
+}
+
+fn restored_frame(hwnd: HWND, monitor: HMONITOR) -> Option<(i32, i32, i32, i32)> {
+    let mut placement = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        GetWindowPlacement(hwnd, &mut placement).ok()?;
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+    }
+    // Normal placement for a non-tool top-level window uses workspace coordinates.
+    let rect = placement.rcNormalPosition;
+    Some((
+        rect.left + info.rcWork.left - info.rcMonitor.left,
+        rect.top + info.rcWork.top - info.rcMonitor.top,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+    ))
+}
+
+/// Titled application windows on this desktop, including minimized windows.
 pub fn windows() -> Vec<WindowEntry> {
     unsafe extern "system" fn each(h: HWND, data: LPARAM) -> BOOL {
         unsafe { (*(data.0 as *mut Vec<HWND>)).push(h) };
@@ -144,34 +214,34 @@ pub fn windows() -> Vec<WindowEntry> {
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut handles as *mut _ as isize));
     }
-    let me = std::process::id();
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut app_names = HashMap::new();
     handles
         .into_iter()
         .filter_map(|h| unsafe {
-            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
-                return None;
-            }
-            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-            if ex & WS_EX_TOOLWINDOW.0 != 0 {
-                return None;
-            }
-            let mut cloaked = 0u32;
-            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
-            if cloaked != 0 {
-                return None;
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(h, Some(&mut pid));
-            if pid == me {
-                return None;
-            }
+            let pid = window_process(h).ok()?;
             let mut buf = [0u16; 512];
             let n = GetWindowTextW(h, &mut buf);
             if n <= 0 {
                 return None;
             }
-            let phys = window_frame(h)?;
-            Some(WindowEntry { hwnd: h, title: String::from_utf16_lossy(&buf[..n as usize]), app: exe_name(pid), phys })
+            let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+            let minimized = IsIconic(h).as_bool();
+            let phys = if minimized { restored_frame(h, monitor)? } else { window_frame(h)? };
+            if phys.2 <= 0 || phys.3 <= 0 {
+                return None;
+            }
+            Some(WindowEntry {
+                hwnd: h,
+                monitor,
+                title: String::from_utf16_lossy(&buf[..n as usize]),
+                app: app_names.entry(pid).or_insert_with(|| exe_name(pid)).clone(),
+                process_id: pid,
+                minimized,
+                active: !minimized && h == foreground,
+                icon_rgba: window_icon::rgba(h),
+                phys,
+            })
         })
         .collect()
 }

@@ -212,7 +212,6 @@ pub enum MenuAction {
     None,
     #[cfg(windows)]
     PrivateDesktop,
-    PickWindow(u32, String),
     PickDisplay(u32),
     Resolution(u32),
     Fps(u32),
@@ -236,7 +235,6 @@ pub enum MenuItem {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MenuKind {
-    Windows,
     Displays,
     Camera,
     Mic,
@@ -267,7 +265,7 @@ pub enum Action {
     Discard,
     OpenProject(PathBuf),
     PickArea,
-    HoverWindow(Option<WindowInfo>),
+    ChooseWindow,
     ShowPermissions,
     SetAgentRecordingAllowed(bool),
 }
@@ -280,6 +278,7 @@ pub struct Recorder {
     sources_at: Option<Instant>,
     pub display: Option<u32>,
     pub window: Option<u32>,
+    pub(crate) window_pid: Option<u32>,
     pub window_title: String,
     /// The picked area in global logical points.
     pub area: Option<PRect>,
@@ -306,7 +305,7 @@ pub struct Recorder {
     cameras_loaded: bool,
     probe_rx: Receiver<Probe>,
     probe_tx: Sender<Probe>,
-    sources_busy: bool,
+    pub(crate) sources_busy: bool,
     ctx: egui::Context,
     pub controller: Controller,
     pub menu: Option<Menu>,
@@ -333,6 +332,7 @@ impl Recorder {
             sources_at: None,
             display: None,
             window: None,
+            window_pid: None,
             window_title: String::new(),
             area: None,
             parked: false,
@@ -371,9 +371,7 @@ impl Recorder {
         self.error = Some((msg.into(), Instant::now()));
     }
 
-    /// Poll the slow platform queries (they run off the UI thread; they can block on prompts).
-    pub fn refresh(&mut self, prefs: &Prefs) {
-        let stale = |t: &Option<Instant>, s: u64| t.map(|t| t.elapsed().as_secs() >= s).unwrap_or(true);
+    pub(crate) fn drain_probes(&mut self, prefs: &Prefs) {
         while let Ok(p) = self.probe_rx.try_recv() {
             match p {
                 Probe::Sources(r) => {
@@ -402,18 +400,17 @@ impl Recorder {
                 }
             }
         }
+    }
+
+    /// Poll the slow platform queries (they run off the UI thread; they can block on prompts).
+    pub fn refresh(&mut self, prefs: &Prefs) {
+        let stale = |t: &Option<Instant>, s: u64| t.map(|t| t.elapsed().as_secs() >= s).unwrap_or(true);
         if stale(&self.perms_at, 2) {
             self.permissions = screencraft_capture::permissions();
             self.perms_at = Some(Instant::now());
         }
         if !self.sources_busy && stale(&self.sources_at, 4) && self.phase == Phase::Idle && (self.permissions.screen || self.sources.is_none()) {
-            self.sources_busy = true;
-            self.sources_at = Some(Instant::now());
-            let (tx, ctx) = (self.probe_tx.clone(), self.ctx.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(Probe::Sources(screencraft_capture::list_sources()));
-                ctx.request_repaint();
-            });
+            self.request_sources();
         }
         // Only look at audio inputs once the microphone is wanted: enumerating them can trigger
         // the system's microphone permission prompt.
@@ -450,6 +447,31 @@ impl Recorder {
         }
     }
 
+    pub(crate) fn request_sources(&mut self) {
+        if self.sources_busy { return; }
+        self.sources_busy = true;
+        self.sources_at = Some(Instant::now());
+        let (tx, ctx) = (self.probe_tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Probe::Sources(screencraft_capture::list_sources()));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(crate) fn selected_window(&self) -> Option<&WindowInfo> {
+        self.windows().iter().find(|w| Some(w.id) == self.window && self.window_pid == w.process_id)
+    }
+
+    pub(crate) fn select_window(&mut self, w: &WindowInfo) {
+        self.close_menu();
+        self.mode = Mode::Window;
+        self.window = Some(w.id);
+        self.window_pid = w.process_id;
+        self.window_title = if w.title.is_empty() { w.app.clone() } else { w.title.clone() };
+        #[cfg(windows)]
+        { self.private_source = None; }
+    }
+
     pub fn displays(&self) -> &[DisplayInfo] {
         match &self.sources {
             Some(Ok(s)) => &s.displays,
@@ -476,7 +498,12 @@ impl Recorder {
             Mode::PrivateDesktop => Target::PrivateDesktop(self.private_source.clone()
                 .ok_or("Connect a private desktop publisher in Window first")?),
             Mode::Display => Target::Display(display_id),
-            Mode::Window => Target::Window(self.window.ok_or("choose a window to record")?),
+            Mode::Window => {
+                let id = self.window.ok_or("choose a window to record")?;
+                #[cfg(windows)]
+                screencraft_capture::monitors::validate_window(id, self.window_pid)?;
+                Target::Window(id)
+            }
             Mode::Area => Target::Area { display: display_id, rect: self.area.ok_or("draw the area to record")? },
             Mode::Camera => {
                 if !prefs.camera {
@@ -690,11 +717,6 @@ impl Recorder {
                 prefs.save();
                 return Action::PrivateDesktop;
             }
-            MenuAction::PickWindow(id, title) => {
-                self.mode = Mode::Window;
-                self.window = Some(id);
-                self.window_title = title;
-            }
             MenuAction::PickDisplay(id) => self.display = Some(id),
             MenuAction::Resolution(v) => prefs.max_long_side = v,
             MenuAction::Fps(f) => prefs.fps = f,
@@ -758,6 +780,8 @@ impl Recorder {
                 Mode::Display => self.area_display().map(|d| format!("{}  ·  {} × {}", d.name,
                     (d.width * d.scale).round() as u32, (d.height * d.scale).round() as u32))
                     .unwrap_or_else(|| "Display".into()),
+                Mode::Window if self.selected_window().is_some_and(|w| w.minimized) =>
+                    format!("Minimized · Restore to capture · {}", self.window_title),
                 Mode::Window => self.selected_window_title().filter(|s| !s.is_empty()).unwrap_or_else(|| "Choose a window".into()),
                 Mode::Area => self.area.map(|r| format!("Area  ·  {:.0} × {:.0} pt", r.width, r.height))
                     .unwrap_or_else(|| "Select an area".into()),
@@ -962,12 +986,11 @@ impl Recorder {
 
     fn choose_mode(&mut self, m: Mode, left: f32, prefs: &mut Prefs) -> Action {
         self.close_menu();
-        // Opening the menu alone must never re-enable display capture.
-        if !(self.mode.is_private() && m == Mode::Window) {
-            self.mode = m;
-            #[cfg(windows)]
-            if !m.is_private() { self.private_source = None; }
-        }
+        // Keep the current source, including private desktop consent, until confirmation.
+        if m == Mode::Window { return Action::ChooseWindow; }
+        self.mode = m;
+        #[cfg(windows)]
+        if !m.is_private() { self.private_source = None; }
         prefs.mode = self.mode.name().into();
         prefs.save();
         match m {
@@ -988,27 +1011,7 @@ impl Recorder {
                 }
                 Action::None
             }
-            Mode::Window => {
-                let mut items = vec![MenuItem::Header("Windows".into())];
-                #[cfg(windows)]
-                items.push(MenuItem::Item {
-                    label: "Private desktop…".into(), sub: "Win32".into(),
-                    checked: self.mode.is_private(), action: MenuAction::PrivateDesktop,
-                });
-                for w in self.windows() {
-                    items.push(MenuItem::Item {
-                        label: format!("{}{}", w.app, if w.title.is_empty() { String::new() } else { format!(" — {}", w.title) }),
-                        sub: format!("{} × {}", w.width.round() as i64, w.height.round() as i64),
-                        checked: !self.mode.is_private() && self.window == Some(w.id),
-                        action: MenuAction::PickWindow(w.id, if w.title.is_empty() { w.app.clone() } else { w.title.clone() }),
-                    });
-                }
-                if items.len() == 1 {
-                    items.push(MenuItem::Item { label: "No windows found".into(), sub: String::new(), checked: false, action: MenuAction::None });
-                }
-                self.open_menu(MenuKind::Windows, items, left);
-                Action::None
-            }
+            Mode::Window => Action::ChooseWindow,
             Mode::Area => Action::PickArea,
             Mode::Camera => {
                 // a talking-head video needs the camera
@@ -1080,7 +1083,6 @@ impl Recorder {
         ui.painter().rect_filled(rect, CornerRadius::same(11), Color32::from_rgba_unmultiplied(13, 19, 30, 250));
         ui.painter().rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, LINE_2), StrokeKind::Inside);
         let mut picked: Option<MenuAction> = None;
-        let mut hover_window: Option<u32> = None;
         let items = menu.items.clone();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(6.0)));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
@@ -1096,9 +1098,6 @@ impl Recorder {
                         let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
                         if resp.hovered() {
                             ui.painter().rect_filled(r, CornerRadius::same(7), Color32::from_white_alpha(18));
-                            if let MenuAction::PickWindow(id, _) = action {
-                                hover_window = Some(*id);
-                            }
                         }
                         if *checked {
                             ui.painter().text(Pos2::new(r.min.x + 10.0, r.min.y + 17.0), Align2::LEFT_CENTER, "✓", kit::font(13.0), ACCENT_2);
@@ -1119,19 +1118,12 @@ impl Recorder {
         if let Some(a) = picked {
             self.close_menu();
             action = self.apply(a, prefs);
-            if matches!(action, Action::None) {
-                action = Action::HoverWindow(None);
-            }
         } else {
             // a click anywhere else closes it
             let outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos()
                 .is_some_and(|p| !rect.contains(p) && !back.contains(p)));
             if dismiss || outside {
                 self.close_menu();
-                action = Action::HoverWindow(None);
-            } else if kind == MenuKind::Windows {
-                let w = hover_window.and_then(|id| self.windows().iter().find(|w| w.id == id).cloned());
-                action = Action::HoverWindow(w);
             }
         }
         action

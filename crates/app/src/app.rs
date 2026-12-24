@@ -35,6 +35,7 @@ fn set_transparent_window_background(handle: std::num::NonZeroIsize) {
 #[cfg(windows)]
 mod private_desktop;
 mod recorder_window;
+mod window_picker;
 pub use recorder_window::recorder_viewport;
 mod screenshots;
 mod streams;
@@ -75,6 +76,8 @@ pub struct App {
     /// Without a window (screenshots and tests): the editor draws inline.
     headless: bool,
     recorder_window: recorder_window::RecorderWindow,
+    window_picker: Option<window_picker::Picker>,
+    pending_windows: Vec<Command>,
     area_picker: Option<crate::area::Picker>,
     show_permissions: bool,
     /// Highlight outline on the screen while hovering a window in the menu.
@@ -247,6 +250,8 @@ impl App {
             autorecord_started: false,
             headless: false,
             recorder_window: Default::default(),
+            window_picker: None,
+            pending_windows: Vec::new(),
             area_picker: None,
             show_permissions: false,
             hover_window: None,
@@ -312,6 +317,7 @@ impl App {
         if self.rec.phase != Phase::Idle {
             return Err("The recorder is busy");
         }
+        if self.window_picker.is_some() { return Err("Finish choosing a window first"); }
         if self.shot_busy() { return Err("Wait for the screenshot to finish"); }
         if self.preview_job.as_ref().is_some_and(|job| !job.is_finished()) {
             return Err("Wait for the capture preview to finish");
@@ -343,6 +349,12 @@ impl App {
         if self.rec.mode == Mode::Window && self.rec.window.is_none() {
             self.rec.show_error("Choose a window to record (click Window).");
             return Err("Choose a window to record in ScreenCraft");
+        }
+        if self.rec.mode == Mode::Window {
+            if let Err(message) = self.rec.capture_target(&self.prefs) {
+                self.rec.show_error(message);
+                return Err("Restore the selected window or choose another window before recording");
+            }
         }
         if self.rec.mode == Mode::Area && (self.rec.area.is_none() || self.area_picker.is_some()) {
             if !from_mcp && self.area_picker.is_none() {
@@ -515,7 +527,7 @@ impl App {
         // Global shortcuts.
         if self._hotkeys.is_some() {
             while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
-                if ev.state != HotKeyState::Pressed { continue; }
+                if ev.state != HotKeyState::Pressed || self.window_picker.is_some() { continue; }
                 if Some(ev.id) == self.shot_key {
                     self.screenshot(ctx, Default::default(), None);
                 } else if Some(ev.id) == self.hotkey_id {
@@ -580,6 +592,7 @@ impl App {
     }
 
     fn revoke_control(&mut self, ctx: &egui::Context) {
+        self.pending_windows.clear();
         self.streams.revoke();
         #[cfg(windows)]
         { self.private.allowed = false; }
@@ -640,6 +653,9 @@ impl App {
             }
         }
         let reply = match request {
+            Request::SetCaptureArea(_) | Request::StartStream(_) | Request::TakeScreenshot(_)
+            | Request::PreviewCapture | Request::GetStreamPreview(_) if self.window_picker.is_some() =>
+                Reply::Error("Finish choosing a window first".into()),
             Request::GetStreamSetup | Request::ListStreamProfiles | Request::GetStreamStatus |
             Request::StartStream(_) | Request::StopStream(_) | Request::SetStreamAudio(_) |
             Request::GetStreamPreview(_) => return self.stream_control(ctx, request, send),
@@ -675,6 +691,9 @@ impl App {
                 }
             }
             Request::ExportGuidedVariants(params) => return self.start_guided_export(params, send),
+            Request::ListWindows(_) | Request::SetCaptureWindow(_) => {
+                return self.queue_window_request(request, send);
+            }
             Request::ListDisplays(_) => self.rec.control_displays().map_or_else(Reply::Error, Reply::Displays),
             Request::SetCaptureArea(area) => match self.rec.set_control_area(&area) {
                 Ok(()) => {
@@ -732,7 +751,7 @@ impl App {
             Action::Discard => self.finish_recording(ctx, true),
             Action::OpenProject(dir) => self.pending_open.push(dir),
             Action::PickArea => self.pick_area(ctx),
-            Action::HoverWindow(w) => self.hover_window = w,
+            Action::ChooseWindow => self.open_window_picker(),
             Action::ShowPermissions => self.show_permissions = true,
             Action::SetAgentRecordingAllowed(allowed) => self.set_agent_recording_allowed(ctx, allowed),
         }
@@ -789,6 +808,9 @@ impl eframe::App for App {
                 self.finish_recording(ctx, false);
             }
         }
+        // Minimized recorders still run logic but may not draw any frames.
+        self.rec.drain_probes(&self.prefs);
+        self.finish_window_requests();
         self.pump_events(ctx);
         self.pump_stream(ctx);
         self.rec.streaming = self.streams.status.state == "live";
@@ -817,6 +839,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.dev_screenshot(&ctx);
         self.rec.parked = !self.editors.is_empty();
+        if self.headless { self.rec.drain_probes(&self.prefs); }
         self.rec.refresh(&self.prefs);
         if let Some(secs) = self.autorecord {
             match self.rec.phase {
@@ -834,7 +857,9 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         if self.rec.phase == Phase::Idle && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.rec.menu.is_some() {
+            if self.window_picker.is_some() {
+                self.window_picker = None;
+            } else if self.rec.menu.is_some() {
                 self.rec.close_menu();
             } else if self.rec.mode == Mode::Area {
                 // The recorder can retain focus while the picker opens. The
@@ -863,9 +888,11 @@ impl App {
             return;
         }
 
-        // A preview belongs to the menu row hovered in this frame.
         self.hover_window = None;
-        let a = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.rec.show(ui, &mut self.prefs)).inner;
+        let a = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            if self.window_picker.is_some() { ui.disable(); }
+            self.rec.show(ui, &mut self.prefs)
+        }).inner;
         self.handle_action(&ctx, a);
         self.recorder_window.update(&ctx, self.native_window, &self.rec, &mut self.prefs);
 
@@ -982,6 +1009,7 @@ impl App {
             }
         }
 
+        self.show_window_picker(&ctx);
         // area picker + frame outline
         if self.rec.mode != Mode::Area {
             self.area_picker = None;
@@ -1003,8 +1031,7 @@ impl App {
             // (the app's own windows are excluded from the capture, so this never appears in it)
             (Phase::Recording | Phase::Countdown | Phase::Starting | Phase::Confirm, Mode::Window, _, _) => self
                 .rec
-                .window
-                .and_then(|id| self.rec.windows().iter().find(|w| w.id == id))
+                .selected_window().filter(|w| !w.minimized)
                 .map(|w| (PRect { x: w.x, y: w.y, width: w.width, height: w.height }, "rec")),
             (Phase::Recording | Phase::Countdown | Phase::Starting | Phase::Confirm, Mode::Display, _, _) => {
                 let ds = self.rec.displays();
@@ -1015,14 +1042,14 @@ impl App {
                     .or(ds.first())
                     .map(|d| (PRect { x: d.x, y: d.y, width: d.width, height: d.height }, "rec"))
             }
-            (Phase::Idle, Mode::Window, _, Some(w)) => Some((PRect { x: w.x, y: w.y, width: w.width, height: w.height }, "hl")),
-            (Phase::Idle, Mode::Area, Some(a), _) if self.area_picker.is_none() => Some((a, "sel")),
+            (Phase::Idle, _, _, Some(w)) => Some((PRect { x: w.x, y: w.y, width: w.width, height: w.height }, "hl")),
+            (Phase::Idle, Mode::Area, Some(a), _) if self.area_picker.is_none() && self.window_picker.is_none() => Some((a, "sel")),
             _ => None,
         };
         if let Some((rect, style)) = outline {
             // Displays with different DPI settings can overlap in logical coordinates.
             let frame_displays = match (self.rec.mode, self.rec.area_display()) {
-                (Mode::Area, Some(display)) => std::slice::from_ref(display),
+                (Mode::Area, Some(display)) if style != "hl" => std::slice::from_ref(display),
                 _ => self.rec.displays(),
             };
             crate::area::draw_frame(&ctx, rect, style, frame_displays);

@@ -46,6 +46,8 @@ pub enum Request {
     ExportMarkerScreenshots(ExportMarkerParams),
     ListDisplays(ListDisplaysParams),
     SetCaptureArea(CaptureArea),
+    ListWindows(ListWindowsParams),
+    SetCaptureWindow(CaptureWindow),
     ExportGuidedVariants(GuidedExportParams),
 }
 
@@ -53,6 +55,28 @@ pub enum Request {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ListDisplaysParams {}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ListWindowsParams {
+    /// Case-insensitive substring in the window title, app or process name, or decimal PID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CaptureWindow {
+    /// Window ID returned by list_windows.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 0, max = 4_294_967_295u32)))]
+    pub window_id: u32,
+    /// Send the PID from list_windows when available to guard against reused window IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(range(min = 0, max = 4_294_967_295u32)))]
+    pub process_id: Option<u32>,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -220,12 +244,40 @@ pub struct DisplayList {
     pub displays: Vec<ControlDisplay>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ControlWindow {
+    pub window_id: u32,
+    pub process_id: Option<u32>,
+    pub app: String,
+    /// Window titles can contain sensitive and untrusted text.
+    pub title: String,
+    pub active: bool,
+    pub minimized: bool,
+    pub selected: bool,
+    /// Width in logical points. Reports the restored width for minimized windows.
+    pub width: f64,
+    /// Height in logical points. Reports the restored height for minimized windows.
+    pub height: f64,
+    /// Global logical x coordinate, or null when minimized.
+    pub x: Option<f64>,
+    /// Global logical y coordinate, or null when minimized.
+    pub y: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct WindowList {
+    pub windows: Vec<ControlWindow>,
+}
+
 /// Version of the local desktop control protocol, independent of the MCP version.
 pub const CONTROL_PROTOCOL_VERSION: u32 = 1;
 pub const RECORDING_TOOLS: [&str; 3] =
     ["get_recording_status", "start_recording", "stop_recording"];
 pub const GUIDED_EXPORT_TOOL: &str = "export_guided_variants";
 pub const CAPTURE_AREA_TOOLS: [&str; 2] = ["list_displays", "set_capture_area"];
+pub const CAPTURE_WINDOW_TOOLS: [&str; 2] = ["list_windows", "set_capture_window"];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ControlCapabilities {
@@ -242,6 +294,7 @@ impl ControlCapabilities {
         tools.push("add_marker".into());
         if cfg!(any(windows, target_os = "macos")) {
             tools.extend(CAPTURE_AREA_TOOLS.map(String::from));
+            tools.extend(CAPTURE_WINDOW_TOOLS.map(String::from));
             tools.push("preview_capture".into());
             tools.push("take_screenshot".into());
             tools.push("export_marker_screenshots".into());
@@ -280,6 +333,7 @@ pub enum Reply {
     MarkerExport(MarkerExportResult),
     Marker(MarkerResult),
     Displays(DisplayList),
+    Windows(WindowList),
     CaptureArea(CaptureArea),
     GuidedExport(GuidedExportResult),
     Error(String),
@@ -368,6 +422,7 @@ enum ClientReply<T> {
     MarkerExport(T),
     Marker(T),
     Displays(T),
+    Windows(T),
     CaptureArea(T),
     GuidedExport(T),
     Error(String),
@@ -394,7 +449,7 @@ pub async fn request<T: DeserializeOwned>(request: &Request) -> io::Result<T> {
         })??;
     let data = read_frame(&mut BufReader::new(stream.take(MAX_FRAME + 1))).await?;
     match serde_json::from_slice::<ClientReply<T>>(&data)? {
-        ClientReply::Ok(data) | ClientReply::StreamSetup(data) | ClientReply::StreamStatus(data) | ClientReply::MarkerExport(data) | ClientReply::Screenshot(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::CaptureArea(data) => {
+        ClientReply::Ok(data) | ClientReply::StreamSetup(data) | ClientReply::StreamStatus(data) | ClientReply::MarkerExport(data) | ClientReply::Screenshot(data) | ClientReply::GuidedExport(data) | ClientReply::Marker(data) | ClientReply::Preview(data) | ClientReply::Setup(data) | ClientReply::Displays(data) | ClientReply::Windows(data) | ClientReply::CaptureArea(data) => {
             Ok(data)
         }
         ClientReply::Error(error) => Err(io::Error::other(error)),
@@ -520,6 +575,99 @@ mod tests {
         assert_eq!(request.variants[0].cues[0].resume_ms, Some(800));
         wire["variants"][0]["cues"][0]["cards"][0]["unsafe"] = json!(true);
         assert!(serde_json::from_value::<Request>(wire).is_err());
+    }
+
+    #[test]
+    fn window_requests_use_flat_arguments_and_reject_invalid_fields() {
+        let list = json!({"command": "list_windows", "query": "Editor"});
+        assert_eq!(
+            serde_json::to_value(Request::ListWindows(ListWindowsParams {
+                query: Some("Editor".into()),
+            }))
+            .unwrap(),
+            list
+        );
+        assert!(matches!(
+            serde_json::from_value(list).unwrap(),
+            Request::ListWindows(ListWindowsParams { query: Some(query) }) if query == "Editor"
+        ));
+        assert!(matches!(
+            serde_json::from_value(json!({"command": "list_windows"})).unwrap(),
+            Request::ListWindows(ListWindowsParams { query: None })
+        ));
+
+        let window = CaptureWindow {
+            window_id: 42,
+            process_id: Some(81),
+        };
+        let select = json!({"command": "set_capture_window", "window_id": 42, "process_id": 81});
+        assert_eq!(
+            serde_json::to_value(Request::SetCaptureWindow(window)).unwrap(),
+            select
+        );
+        assert!(matches!(
+            serde_json::from_value(select).unwrap(),
+            Request::SetCaptureWindow(decoded) if decoded == window
+        ));
+        assert!(matches!(
+            serde_json::from_value(json!({"command": "set_capture_window", "window_id": 42})).unwrap(),
+            Request::SetCaptureWindow(CaptureWindow { window_id: 42, process_id: None })
+        ));
+
+        for invalid in [
+            json!({"command": "list_windows", "query": 81}),
+            json!({"command": "list_windows", "title": "Editor"}),
+            json!({"command": "set_capture_window", "process_id": 81}),
+            json!({"command": "set_capture_window", "window_id": -1}),
+            json!({"command": "set_capture_window", "window_id": 42, "process_id": "81"}),
+            json!({"command": "set_capture_window", "window_id": 42, "process_id": 4_294_967_296u64}),
+            json!({"command": "set_capture_window", "window_id": 42, "focus": true}),
+        ] {
+            assert!(serde_json::from_value::<Request>(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn window_list_wire_preserves_minimized_geometry_and_identity() {
+        let result = serde_json::to_value(Reply::Windows(WindowList {
+            windows: vec![ControlWindow {
+                window_id: 42,
+                process_id: Some(81),
+                app: "Example".into(),
+                title: "Editor".into(),
+                active: false,
+                minimized: true,
+                selected: true,
+                width: 640.5,
+                height: 480.0,
+                x: None,
+                y: None,
+            }],
+        }))
+        .unwrap();
+        assert_eq!(
+            result,
+            json!({"windows": {"windows": [{
+                "window_id": 42, "process_id": 81, "app": "Example", "title": "Editor",
+                "active": false, "minimized": true, "selected": true,
+                "width": 640.5, "height": 480.0, "x": null, "y": null
+            }]}})
+        );
+        assert!(matches!(
+            serde_json::from_value::<ClientReply<WindowList>>(result).unwrap(),
+            ClientReply::Windows(decoded) if decoded.windows[0].process_id == Some(81)
+        ));
+    }
+
+    #[test]
+    fn window_tools_are_advertised_on_windows_and_macos() {
+        let capabilities = ControlCapabilities::for_desktop();
+        for name in CAPTURE_WINDOW_TOOLS {
+            assert_eq!(
+                capabilities.tools.iter().any(|tool| tool == name),
+                cfg!(any(windows, target_os = "macos"))
+            );
+        }
     }
 
     #[test]

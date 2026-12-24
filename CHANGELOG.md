@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Window** opens a resizable, searchable list with automatic refresh. On Windows,
+  inactive and minimized apps are included. Restore minimized windows manually
+  before capture. **Private desktop…** is a separate action in the picker.
+- The native MCP server exposes `list_windows` and `set_capture_window` on
+  Windows and macOS with the existing recording consent.
+
 - The recorder now uses a standard resizable window with wrapping controls, saved
   placement and optional **Stay on top**. On Windows, restoration takes the monitor
   work area and DPI into account.

@@ -31,8 +31,9 @@ pub fn request_input_monitoring() -> bool {
 }
 
 pub fn list_sources() -> Result<Sources, String> {
-    let displays = monitors::displays()
-        .into_iter()
+    let monitors = monitors::displays();
+    let displays = monitors
+        .iter()
         .enumerate()
         .map(|(i, d)| {
             let (x, y, width, height) = d.logical();
@@ -51,13 +52,22 @@ pub fn list_sources() -> Result<Sources, String> {
     let windows = monitors::windows()
         .into_iter()
         .filter_map(|w| {
-            let d = monitors::display_of_window(w.hwnd)?;
+            let d = monitors.iter().find(|display| display.handle == w.monitor)?;
             let (x, y) = d.to_logical(w.phys.0 as f64, w.phys.1 as f64);
             let (width, height) = (w.phys.2 as f64 / d.scale, w.phys.3 as f64 / d.scale);
-            if width < 120.0 || height < 80.0 {
-                return None;
-            }
-            Some(WindowInfo { id: w.hwnd.0 as usize as u32, title: w.title, app: w.app, x, y, width, height })
+            Some(WindowInfo {
+                id: w.hwnd.0 as usize as u32,
+                title: w.title,
+                app: w.app,
+                x,
+                y,
+                width,
+                height,
+                minimized: w.minimized,
+                active: w.active,
+                process_id: Some(w.process_id),
+                icon_rgba: w.icon_rgba,
+            })
         })
         .collect();
     Ok(Sources { displays, windows })
@@ -197,6 +207,7 @@ fn resolve_geometry(req: &CaptureRequest, still: bool) -> Result<(Display, crate
             (d, (x as i32, y as i32, w as i32, h as i32))
         }
         Target::Window(id) => {
+            monitors::validate_window(*id, None)?;
             let hwnd = windows::Win32::Foundation::HWND(*id as usize as *mut core::ffi::c_void);
             let d = monitors::display_of_window(hwnd).ok_or("window not found")?;
             let f = monitors::window_frame(hwnd).ok_or("window not found")?;

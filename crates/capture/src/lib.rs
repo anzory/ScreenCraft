@@ -70,6 +70,15 @@ pub struct WindowInfo {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    #[serde(default)]
+    pub minimized: bool,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub process_id: Option<u32>,
+    /// Optional 24×24 unmultiplied RGBA icon for local UI use.
+    #[serde(skip)]
+    pub icon_rgba: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

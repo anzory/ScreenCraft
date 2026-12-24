@@ -24,8 +24,8 @@ impl Recorder {
     }
 
     pub(crate) fn selected_window_title(&self) -> Option<String> {
-        let id = (self.mode == Mode::Window).then_some(self.window).flatten()?;
-        Some(self.windows().iter().find(|w| w.id == id)
+        if self.mode != Mode::Window || self.window.is_none() { return None; }
+        Some(self.selected_window().filter(|w| !w.title.is_empty())
             .map_or_else(|| self.window_title.clone(), |w| w.title.clone()))
     }
 

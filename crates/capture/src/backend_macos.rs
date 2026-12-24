@@ -71,6 +71,10 @@ pub fn list_sources() -> Result<Sources, String> {
             }
             Some(WindowInfo {
                 id: w.window_id(),
+                minimized: false,
+                active: false,
+                process_id: u32::try_from(app.process_id()).ok(),
+                icon_rgba: None,
                 title: w.title().unwrap_or_default(),
                 app: app.application_name(),
                 x: f.origin.x,
