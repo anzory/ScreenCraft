@@ -1,6 +1,6 @@
 //! Renders the real UI headlessly and checks it draws something sensible.
 
-use screencraft::{app::App, headless::Headless};
+use screencraft::{app::App, editor::EditorState, headless::Headless};
 use screencraft_core::project::{Media, Project, Rect};
 use screencraft_encode::color::{to_i420, PixelOrder};
 use screencraft_encode::{
@@ -95,5 +95,27 @@ fn editor_renders_the_recording_through_the_compositor() {
     }
     // The preview shows a colourful gradient, so many distinct colours appear.
     assert!(distinct_colours(&px) > 40, "preview did not render ({} colours)", distinct_colours(&px));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_save_preserves_unsaved_edits_and_the_external_project() {
+    let Some(head) = headless() else { return };
+    let dir = std::env::temp_dir().join(format!("sc-ui-revision-{}", std::process::id()));
+    let package = make_package(&dir);
+    {
+        let mut editor = EditorState::open(package.clone(), &head.ctx, head.state.clone()).unwrap();
+        editor.edit(|project| project.name = "Unsaved editor changes".into());
+        let (mut external, mut revision) = package.load_for_edit().unwrap();
+        external.name = "Changed by another editor".into();
+        package.save_revision(&external, &mut revision).unwrap();
+        let saved = std::fs::read(package.project_path()).unwrap();
+
+        assert!(!editor.save_now());
+        assert!(editor.dirty);
+        assert!(editor.error.as_deref().is_some_and(|error| error.contains("Could not save project")));
+        assert_eq!(editor.project.name, "Unsaved editor changes");
+        assert_eq!(std::fs::read(package.project_path()).unwrap(), saved);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -18,6 +18,7 @@ use screencraft_core::input::InputLog;
 use screencraft_core::project::Project;
 use screencraft_core::timeline::{display_to_effective, effective_duration_ms, effective_to_display, output_to_source};
 use screencraft_core::track::{compute_track, RenderTrack};
+use screencraft_engine::package::ProjectRevision;
 use screencraft_engine::{build_soundtrack, FrameTable, Package};
 use screencraft_render::{build_scene, output_size, Compositor, Slot};
 use std::collections::HashMap;
@@ -122,6 +123,7 @@ const TRACK_FPS: f64 = 60.0;
 pub struct EditorState {
     pub package: Package,
     pub project: Project,
+    revision: ProjectRevision,
     pub input: InputLog,
     track: RenderTrack,
     track_dirty: bool,
@@ -161,7 +163,7 @@ pub struct EditorState {
     /// The user's answer to `close_prompt`, collected by the app.
     pub close_answer: Option<Answer>,
     /// Set once the user decided to replace this project (its edits are settled).
-    pub close_after_open: bool,
+    pub close_after_open: Option<std::path::PathBuf>,
     pub error: Option<String>,
     id_counter: u64,
     /// Last rendered content rect in screen space (for the zoom-target picker).
@@ -192,7 +194,7 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn open(package: Package, ctx: &egui::Context, render_state: eframe::egui_wgpu::RenderState) -> Result<Self, String> {
-        let mut project = package.load_project()?;
+        let (mut project, revision) = package.load_for_edit()?;
         let input = package.load_input(&project);
         let screen = package.screen_path(&project);
         let table = FrameTable::open(&screen)?;
@@ -225,6 +227,7 @@ impl EditorState {
         let mut s = Self {
             package,
             project,
+            revision,
             input,
             track: RenderTrack::default(),
             track_dirty: true,
@@ -257,7 +260,7 @@ impl EditorState {
             dirty: false,
             close_prompt: None,
             close_answer: None,
-            close_after_open: false,
+            close_after_open: None,
             error: None,
             id_counter: 0,
             preview_content: None,
@@ -370,6 +373,7 @@ impl EditorState {
 
     /// Mark the project edited by the UI: recompute the track and schedule a save.
     fn changed(&mut self) {
+        self.close_after_open = None;
         self.track_dirty = true;
         self.eff_track = None;
         self.dirty = true;
@@ -421,12 +425,14 @@ impl EditorState {
         }
     }
 
-    pub fn save_now(&mut self) {
-        if let Err(e) = self.package.save_project(&self.project) {
-            self.error = Some(e);
+    pub fn save_now(&mut self) -> bool {
+        if let Err(e) = self.package.save_revision(&self.project, &mut self.revision) {
+            self.error = Some(format!("Could not save project. {e}"));
+            return false;
         }
         self.dirty_since = None;
         self.dirty = false;
+        true
     }
 
     /// Length of what plays: the timeline without its jump cuts.
@@ -1297,7 +1303,9 @@ impl EditorState {
     }
 
     fn rename(&mut self, name: &str) {
-        self.save_now();
+        if !self.save_now() {
+            return;
+        }
         let safe: String = name.chars().map(|c| if "/\\:".contains(c) { '-' } else { c }).collect();
         let parent = self.package.dir.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         let mut dest = parent.join(format!("{safe}.screencraft"));
@@ -1314,6 +1322,7 @@ impl EditorState {
             self.package = Package::open(dest);
         }
         self.project.name = name.to_string();
+        self.dirty = true;
         self.save_now();
     }
 

@@ -330,7 +330,7 @@ pub(crate) fn export(
         return Err("Resolution must be 360 to 1080 pixels and fps must be 24 to 60.".into());
     }
     let source_package = Package::open(source_dir);
-    let mut source = source_package.load_project()?;
+    let (mut source, _) = source_package.load_for_edit()?;
     if !(0.0..=MAX_DURATION_MS).contains(&source.media.duration_ms)
         || source.media.duration_ms == 0.0
         || source.media.width == 0
@@ -622,5 +622,16 @@ mod tests {
             .unwrap()
             .contains("cancelled"));
         assert!(!pending.exists());
+
+        let mut future: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        future["scene"]["future_scene_setting"] = serde_json::json!(true);
+        let future = serde_json::to_vec(&future).unwrap();
+        fs::write(source.project_path(), &future).unwrap();
+        assert!(export(&source.dir, input(), || true)
+            .err()
+            .unwrap()
+            .contains("future_scene_setting"));
+        assert!(!pending.exists());
+        assert_eq!(fs::read(source.project_path()).unwrap(), future);
     }
 }
