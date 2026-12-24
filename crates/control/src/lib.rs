@@ -62,6 +62,51 @@ pub struct LogicalBounds { pub x: f64, pub y: f64, pub width: f64, pub height: f
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct VideoSize { pub width: u32, pub height: u32 }
 
+/// Physical source pixels, including negative offsets on a multi-monitor desktop.
+/// The right and bottom edges are exclusive.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct CaptureBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub units: String,
+    pub origin: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RecordingOutput {
+    pub width: u32,
+    pub height: u32,
+    /// Configured recording cadence, independent of source frame arrival times.
+    pub fps: u32,
+}
+
+/// Source and output resolved when this recording started. No live window tracking.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RecordingCapture {
+    pub mode: String,
+    pub window_id: Option<u32>,
+    pub window_title: Option<String>,
+    pub display_id: Option<u32>,
+    /// Physical pixels from the virtual desktop origin on Windows.
+    pub bounds: Option<CaptureBounds>,
+    /// Global logical desktop points at start, when available.
+    pub logical_bounds: Option<LogicalBounds>,
+    /// Physical pixels relative to the selected display's top-left corner.
+    pub display_pixel_area: Option<CaptureArea>,
+    pub pixels_per_point: Option<f64>,
+    /// Encoded video dimensions after scaling.
+    pub output: RecordingOutput,
+    pub capture_behavior: String,
+    /// Whether other windows covering this source can appear in the recording.
+    pub occlusion_sensitive: Option<bool>,
+    pub warning: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct CaptureSetup {
@@ -83,6 +128,9 @@ pub struct CaptureSetup {
     pub system_audio: bool,
     /// Why the selected source geometry is unavailable, e.g. no window has been selected.
     pub source_error: Option<String>,
+    /// Source-specific caveat to consider before recording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -213,6 +261,8 @@ pub struct Snapshot {
     pub duration_ms: u64,
     pub project_path: Option<PathBuf>,
     pub screen_path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<RecordingCapture>,
     /// Only the read-only status query carries capability discovery.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control: Option<ControlCapabilities>,
@@ -423,6 +473,7 @@ mod tests {
             duration_ms: 0,
             project_path: None,
             screen_path: None,
+            capture: None,
             control: Some(ControlCapabilities::for_desktop()),
         });
         let wire = encode_frame(&reply).unwrap();

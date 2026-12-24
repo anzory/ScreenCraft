@@ -60,6 +60,7 @@ impl Capturer for Synthetic {
             height: h,
             bounds: Rect { x: 0.0, y: 0.0, width: w as f64, height: h as f64 },
             display_id: None,
+            source_pixels: None,
             provides_system_audio: true,
         })
     }

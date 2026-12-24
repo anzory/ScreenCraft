@@ -265,6 +265,11 @@ impl Capturer for PlatformCapturer {
         let bounds = geometry.bounds;
         let (out_w, out_h) = geometry.output;
         let crop = geometry.physical_area.expect("resolved Windows display crop");
+        let source_pixels = Some(crate::SourcePixels {
+            scale: geometry.scale,
+            area: Some(crop),
+            display_origin: Some((display.phys.0, display.phys.1)),
+        });
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = channel::<Result<(), String>>();
         let (stop2, fps) = (stop.clone(), req.fps.clamp(10, 120));
@@ -321,7 +326,7 @@ impl Capturer for PlatformCapturer {
         ready_rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "capture start timed out".to_string())??;
         self.stop = Some(stop);
         self.thread = Some(thread);
-        Ok(StartInfo { width: out_w, height: out_h, bounds, display_id: Some(display.id), provides_system_audio: false })
+        Ok(StartInfo { width: out_w, height: out_h, bounds, display_id: Some(display.id), source_pixels, provides_system_audio: false })
     }
 
     fn stop(&mut self) {

@@ -127,6 +127,7 @@ impl Capturer for CameraCapturer {
             height: oh,
             bounds: Rect { x: 0.0, y: 0.0, width: ow as f64, height: oh as f64 },
             display_id: None,
+            source_pixels: None,
             provides_system_audio: false,
         })
     }

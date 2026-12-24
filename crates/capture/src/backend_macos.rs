@@ -276,7 +276,12 @@ impl Capturer for PlatformCapturer {
         }
         stream.start_capture().map_err(|e| format!("{e} (check Screen Recording permission)"))?;
         self.stream = Some(stream);
-        Ok(StartInfo { width, height, bounds, display_id, provides_system_audio: req.system_audio })
+        let source_pixels = Some(crate::SourcePixels {
+            scale: geometry.scale,
+            area: geometry.physical_area,
+            display_origin: None,
+        });
+        Ok(StartInfo { width, height, bounds, display_id, source_pixels, provides_system_audio: req.system_audio })
     }
 
     fn stop(&mut self) {

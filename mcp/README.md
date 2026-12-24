@@ -113,21 +113,21 @@ the available tools change, including when you open or restart ScreenCraft.
 
 | Tool | Result |
 | --- | --- |
-| `get_capture_setup()` | Reads the selected mode and inputs, global logical bounds, display-relative physical pixels, scale and expected output dimensions. Unresolved geometry includes a `source_error`. |
+| `get_capture_setup()` | Reads the selected mode and inputs, global logical bounds, display-relative physical pixels, scale and expected output dimensions. Check `source_error` and any `warning` before recording. |
 | `take_screenshot(filename?, format?, return_preview?, include_cursor?)` | Saves a PNG or lossless WebP, returns its path, pixel dimensions and optional JPEG preview. Windows and macOS. |
 | `preview_capture()` | Returns a JPEG image of the idle recorder’s selected picture, with native and preview dimensions. Windows and macOS. |
 | `list_displays()` | Lists available displays with `display_id`, `name`, `width`, `height` in physical pixels, and `is_primary`. |
 | `set_capture_area(display_id, x, y, width, height)` | Selects Area mode while idle and returns the selected rectangle. The recorder previews it before capture. |
-| `start_recording()` | Waits for the countdown and first captured frame, then returns `recording_id`. Repeated starts share the active session. |
-| `get_recording_status()` | Returns `state`, `recording_id` and `duration_ms`. States are `idle`, `countdown`, `starting`, `recording` and `finishing`. |
+| `start_recording()` | Waits for the countdown and first captured frame, then returns `recording_id` and the session's `capture` details. Repeated starts share the active session. |
+| `get_recording_status()` | Returns `state`, `recording_id`, `duration_ms` and the active session's `capture` when available. States are `idle`, `countdown`, `starting`, `recording` and `finishing`. |
 | `export_marker_screenshots(project_path?, marker_indices?, offset_ms?, format?)` | Saves frames from an open project and a JSON manifest. Windows and macOS. |
 | `add_marker(recording_id, label, screenshot?)` | Saves a named instant in the active recording. Returns its source-video `timestamp_ms` measured from the first captured frame. |
 | `stop_recording(recording_id)` | Waits for the project to be saved and returns its absolute `project_path` and the playable `screen_path` (`screen.mp4`). |
 
 On Windows and macOS, call `list_displays()` and use a returned ID. For example, if
 display `0` is at least 1380 × 800 pixels, call `set_capture_area` with
-`{"display_id":0,"x":100,"y":80,"width":1280,"height":720}`, then call
-`start_recording()` separately when ready. The origin is the top-left pixel of that
+`{"display_id":0,"x":100,"y":80,"width":1280,"height":720}`. Verify the selection
+with `get_capture_setup()`, then call `start_recording()` when ready. The origin is the top-left pixel of that
 display, including on monitors to the left of the primary display or with different
 DPI settings. List displays again after changing the monitor layout.
 
@@ -136,6 +136,56 @@ An invalid request keeps the current selection. The rectangle selects source
 pixels; the recorder's output resolution limit and the encoder's even dimensions
 still apply to the saved video. On Linux, select the source in the desktop portal
 when recording starts. Capture setup can report input selections before the portal chooses the picture.
+
+### Recording geometry
+
+Before calling `start_recording`, use `get_capture_setup` to check the selected
+source, bounds, inputs, `source_error` and any `warning`. Resolve source errors
+before recording. If authorized, `preview_capture` can show the selection while
+idle. Its image may contain private information.
+
+**On Windows, window capture records a fixed rectangle of the visible desktop.**
+Moving or resizing the selected window leaves the original crop in place. Other
+windows covering that rectangle can appear in the video. Check the region before
+starting and keep it clear. A window title alone does not guarantee isolation.
+
+After the first frame, use the `capture` object from start or status. It describes
+the source resolved by the capture backend at startup. A new setup query can give
+different results after a window moves. This example shows a Windows window on a
+monitor to the left of the primary display at 150% scaling.
+
+```json
+{
+  "mode": "window",
+  "window_id": 42,
+  "window_title": "Editor",
+  "display_id": 2,
+  "bounds": {
+    "x": -2400, "y": -240, "width": 1920, "height": 1080,
+    "units": "physical_pixels", "origin": "virtual_desktop"
+  },
+  "logical_bounds": { "x": -1600, "y": -160, "width": 1280, "height": 720 },
+  "display_pixel_area": { "display_id": 2, "x": 160, "y": 120, "width": 1920, "height": 1080 },
+  "pixels_per_point": 1.5,
+  "output": { "width": 960, "height": 540, "fps": 60 },
+  "capture_behavior": "fixed_screen_region",
+  "occlusion_sensitive": true,
+  "warning": "Windows captures a fixed region of the visible desktop. Moving or resizing the selected window does not change the crop. Overlapping windows can appear in the recording."
+}
+```
+
+- `bounds` uses global Windows physical coordinates. The primary monitor starts at
+  (0, 0). Right and bottom edges are exclusive. `display_pixel_area` uses the
+  selected monitor's origin, just like `set_capture_area`. `logical_bounds` uses
+  global logical points. `output` gives encoded dimensions and configured FPS.
+- `mode` identifies a `display`, `area`, `window`, `camera` or `private_desktop`.
+  A camera and a private desktop feed have no local screen rectangle. On macOS,
+  window capture uses a window filter and logical bounds describe its initial
+  position. On Linux, `portal` leaves the desktop source choice to the portal.
+- `occlusion_sensitive` describes whether other windows can appear over the
+  source. It does not detect current overlap. Unknown coordinates or sensitivity
+  are null. The session keeps `capture` through finalization and drops it on stop.
+  Older versions can omit `capture`. Never assume missing bounds mean full screen.
 
 ### Screenshots
 

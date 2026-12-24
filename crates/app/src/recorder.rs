@@ -74,6 +74,12 @@ pub enum Mode {
 }
 
 impl Mode {
+    pub(crate) fn capture_warning(self) -> Option<String> {
+        (cfg!(windows) && self == Mode::Window).then(|| {
+            "Windows captures a fixed region of the visible desktop. Moving or resizing the selected window does not change the crop. Overlapping windows can appear in the recording.".into()
+        })
+    }
+
     pub(crate) fn is_private(self) -> bool {
         #[cfg(windows)]
         if self == Mode::PrivateDesktop { return true; }
@@ -96,13 +102,13 @@ type Inspect = Box<dyn FnOnce(Option<&mut Recording>) + Send>;
 
 enum Cmd {
     Inspect(Inspect),
-    Start(RecordOptions, bool),
+    Start(RecordOptions, bool, Option<String>),
     Marker(screencraft_control::MarkerParams, screencraft_control::Responder),
     Stop,
 }
 
 pub enum Evt {
-    Started { stats: Arc<LiveStats>, width: u32, height: u32, encoder: String, started_at: Instant },
+    Started { stats: Arc<LiveStats>, capture: screencraft_control::RecordingCapture, encoder: String, started_at: Instant },
     StartFailed(String),
     StreamEnded,
     Stopped(Result<Finished, String>),
@@ -125,17 +131,22 @@ impl Controller {
                 while let Ok(cmd) = cmd_rx.recv() {
                     match cmd {
                         Cmd::Inspect(read) => read(current.as_mut()),
-                        Cmd::Start(opts, live) => match if live { Recording::start_live(opts) } else { Recording::start(opts) } {
-                            Ok(rec) => {
-                                let info = rec.info().clone();
-                                let started_at = Instant::now() - Duration::from_secs_f64(rec.elapsed_ms() / 1000.0);
-                                let _ = evt_tx.send(Evt::Started { stats: rec.stats.clone(), width: info.width, height: info.height, encoder: rec.encoder().to_string(), started_at });
-                                current = Some(rec);
+                        Cmd::Start(opts, live, window_title) => {
+                            let target = opts.target.clone();
+                            let fps = opts.fps;
+                            let result = if live { Recording::start_live(opts) } else { Recording::start(opts) };
+                            match result {
+                                Ok(rec) => {
+                                    let capture = crate::recording_sessions::capture(&target, window_title, fps, rec.info());
+                                    let started_at = Instant::now() - Duration::from_secs_f64(rec.elapsed_ms() / 1000.0);
+                                    let _ = evt_tx.send(Evt::Started { stats: rec.stats.clone(), capture, encoder: rec.encoder().to_string(), started_at });
+                                    current = Some(rec);
+                                }
+                                Err(e) => {
+                                    let _ = evt_tx.send(Evt::StartFailed(e));
+                                }
                             }
-                            Err(e) => {
-                                let _ = evt_tx.send(Evt::StartFailed(e));
-                            }
-                        },
+                        }
                         Cmd::Marker(params, send) => {
                             use screencraft_control::{MarkerResult, Reply};
                             if !send.is_closed() {
@@ -170,8 +181,8 @@ impl Controller {
         let _ = self.tx.send(Cmd::Inspect(Box::new(read)));
     }
 
-    pub fn start(&self, o: RecordOptions, live: bool) {
-        let _ = self.tx.send(Cmd::Start(o, live));
+    pub fn start(&self, o: RecordOptions, live: bool, window_title: Option<String>) {
+        let _ = self.tx.send(Cmd::Start(o, live, window_title));
     }
 
     pub fn mark(&self, params: screencraft_control::MarkerParams, send: screencraft_control::Responder) {

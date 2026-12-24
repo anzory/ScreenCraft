@@ -347,6 +347,7 @@ impl Capturer for PlatformCapturer {
             height: even(h as f64 * scale),
             bounds: Rect { x: 0.0, y: 0.0, width: lw, height: lh },
             display_id: None,
+            source_pixels: None,
             provides_system_audio: false,
         })
     }

@@ -380,7 +380,7 @@ impl App {
             Ok(opts) => {
                 self.prefs.save();
                 self.rec.phase = Phase::Starting;
-                self.rec.controller.start(opts, self.streams.only);
+                self.rec.controller.start(opts, self.streams.only, self.rec.selected_window_title());
             }
             Err(e) => {
                 self.rec.phase = Phase::Idle;
@@ -439,13 +439,13 @@ impl App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
             };
             match evt {
-                Evt::Started { stats, width, height, encoder, started_at } => {
+                Evt::Started { stats, capture, encoder, started_at } => {
                     self.rec.stats = Some(stats);
                     self.rec.started_at = Some(started_at);
-                    self.rec.size = (width, height);
+                    self.rec.size = (capture.output.width, capture.output.height);
                     self.rec.encoder = encoder;
                     self.rec.phase = Phase::Recording;
-                    if !self.streams.only { self.sessions.started(self.rec.elapsed_ms()); }
+                    if !self.streams.only { self.sessions.started(self.rec.elapsed_ms(), capture); }
                     self.attach_stream();
                     if std::mem::take(&mut self.stop_on_start) {
                         self.finish_recording(ctx, self.discard_after_stop);

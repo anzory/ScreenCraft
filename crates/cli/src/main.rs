@@ -12,7 +12,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use screencraft_control::{
     CaptureArea, ControlCapabilities, DisplayList, GuidedExportParams, GuidedExportResult,
-    ListDisplaysParams, Request, GUIDED_EXPORT_TOOL,
+    ListDisplaysParams, RecordingCapture, Request, GUIDED_EXPORT_TOOL,
     CONTROL_PROTOCOL_VERSION, RECORDING_TOOLS,
 };
 use serde::de::DeserializeOwned;
@@ -46,6 +46,8 @@ struct RecordingStatus {
     duration_ms: u64,
     project_path: Option<String>,
     screen_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capture: Option<RecordingCapture>,
 }
 
 #[derive(Deserialize)]
@@ -162,7 +164,11 @@ impl RecordingServer {
         bench::list(p).await.map(Json)
     }
 
-    /// Wait for the first captured frame and return its recording ID. Repeated starts share the active session.
+    /// Before starting, call get_capture_setup to check the source, bounds, source_error and warning.
+    /// On Windows, window capture records a fixed crop of the visible desktop. It may include
+    /// overlapping windows and stays at the original bounds if the selected window moves.
+    /// Check that the selected area is safe to record. This tool waits for the first frame and returns
+    /// the recording ID and active capture geometry when available. Repeated starts share the active session.
     #[tool(annotations(
         destructive_hint = true,
         idempotent_hint = true,
@@ -176,6 +182,7 @@ impl RecordingServer {
     }
 
     /// Get the current recording state, recording ID, elapsed duration, and any saved paths.
+    /// When available, capture describes the geometry of the active session, even if the setup changes.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_recording_status(
         &self,
@@ -259,13 +266,18 @@ impl RecordingServer {
         Ok(CallToolResult::success(vec![ContentBlock::image(preview.jpeg_base64,"image/jpeg")]))
     }
 
-    /// Inspect the selected picture, logical and physical bounds, output size and input settings.
+    /// Before starting, inspect the selected source, logical and physical bounds, output size,
+    /// input settings and warning. Resolve any source_error before starting.
+    /// On Windows, window capture uses a fixed visible desktop crop that may include overlaps
+    /// and stays at its original bounds if the window moves. Use get_recording_status for active geometry.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_capture_setup(&self, context: RequestContext<RoleServer>) -> Result<Json<screencraft_control::CaptureSetup>, String> {
         run_request("get_capture_setup", Request::GetCaptureSetup, context).await
     }
 
-    /// Take one JPEG preview of the selected picture while idle. No audio or recording project is created.
+    /// Take one JPEG preview of the selected source while idle, without audio or a recording project.
+    /// The returned image may contain private content, including overlapping windows in a Windows
+    /// window crop. Check the selection with get_capture_setup before requesting the image.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn preview_capture(&self, context: RequestContext<RoleServer>) -> Result<rmcp::model::CallToolResult, String> {
         use rmcp::model::{CallToolResult, ContentBlock};
@@ -383,7 +395,12 @@ impl ServerHandler for RecordingServer {
             "screencraft-cli",
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions("Control recording and export guided edits in the desktop app. Installed Windows bench checks work independently with synthetic data.".to_string())
+        .with_instructions(
+            "Control recording and export guided edits in the desktop app. Before recording, use \
+             get_capture_setup when available to check bounds, source_error and warning. After start, \
+             use the session's capture field for geometry. Installed Windows bench checks work \
+             independently with synthetic data.".to_string(),
+        )
     }
 
     async fn list_tools(
@@ -500,7 +517,10 @@ mod tests {
                 .iter()
                 .all(|name| RECORDING_TOOLS.contains(&name.as_ref())));
         }
-        assert!(legacy.require("start_recording").is_ok());
+        let legacy_status = legacy.require("start_recording").unwrap();
+        assert!(legacy_status.capture.is_none());
+        let serialized = rmcp::serde_json::to_value(legacy_status).unwrap();
+        assert!(serialized.get("capture").is_none());
         assert_eq!(
             offline.require("list_displays").err().unwrap(),
             "Open the desktop app."
@@ -546,9 +566,64 @@ mod tests {
     }
 
     #[test]
+    fn start_and_status_preserve_recording_capture() {
+        let response = json!({
+            "state": "recording",
+            "recording_id": "test-recording",
+            "duration_ms": 42,
+            "project_path": null,
+            "screen_path": null,
+            "capture": {
+                "mode": "window",
+                "window_id": 7,
+                "window_title": "Test Window",
+                "display_id": 2,
+                "bounds": {
+                    "x": -1360,
+                    "y": 120,
+                    "width": 640,
+                    "height": 480,
+                    "units": "physical_pixels",
+                    "origin": "virtual_desktop"
+                },
+                "logical_bounds": { "x": -1360.0, "y": 120.0, "width": 640.0, "height": 480.0 },
+                "display_pixel_area": { "display_id": 2, "x": 560, "y": 120, "width": 640, "height": 480 },
+                "pixels_per_point": 1.0,
+                "output": { "width": 640, "height": 480, "fps": 30 },
+                "capture_behavior": "fixed_screen_region",
+                "occlusion_sensitive": true,
+                "warning": "Overlapping windows may be recorded."
+            }
+        });
+        let started: RecordingStatus = rmcp::serde_json::from_value(response.clone()).unwrap();
+        let mut desktop_response = response.clone();
+        desktop_response["control"] = json!(ControlCapabilities {
+            protocol_version: CONTROL_PROTOCOL_VERSION,
+            tools: RECORDING_TOOLS.map(String::from).to_vec(),
+        });
+        let desktop = rmcp::serde_json::from_value(desktop_response).unwrap();
+        let status = ControlAccess::from_status(desktop)
+            .require("get_recording_status")
+            .unwrap();
+
+        use rmcp::handler::server::tool::IntoCallToolResult;
+        for reply in [started, status] {
+            let rmcp::model::CallToolResponse::Complete(result) = Json(reply).into_call_tool_result().unwrap() else {
+                panic!("expected a completed recording response");
+            };
+            let wire = rmcp::serde_json::to_value(result).unwrap();
+            assert_eq!(wire["structuredContent"], response);
+            assert_eq!(wire["content"][0]["text"], response.to_string());
+        }
+    }
+
+    #[test]
     fn recording_tools_have_structured_results() {
         let router = RecordingServer::tool_router();
-        assert!(router.get("get_capture_setup").unwrap().output_schema.is_some());
+        let setup = router.get("get_capture_setup").unwrap();
+        assert!(setup.output_schema.as_ref().unwrap()["properties"].get("warning").is_some());
+        let start = router.get("start_recording").unwrap().description.as_deref().unwrap();
+        assert!(start.contains("get_capture_setup") && start.contains("overlapping windows"));
         assert_eq!(router.get("preview_capture").unwrap().annotations.as_ref().unwrap().read_only_hint, Some(true));
         assert!(router.get("add_marker").unwrap().output_schema.as_ref().unwrap()["properties"].get("timestamp_ms").is_some());
         assert!(router.get("take_screenshot").is_some());
@@ -564,9 +639,15 @@ mod tests {
                 "duration_ms",
                 "project_path",
                 "screen_path",
+                "capture",
             ] {
                 assert!(output["properties"].get(field).is_some());
             }
+            assert!(!output["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field == "capture"));
         }
         let stop = router.get("stop_recording").unwrap();
         assert_eq!(stop.input_schema["required"][0], "recording_id");

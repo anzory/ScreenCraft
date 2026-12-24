@@ -453,6 +453,7 @@ mod tests {
                 height: 100.0,
             },
             display_id: Some(0),
+            source_pixels: None,
             provides_system_audio: false,
         }
     }

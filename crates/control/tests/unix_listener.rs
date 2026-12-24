@@ -107,6 +107,7 @@ fn exercise_listener(home: PathBuf) {
             duration_ms: 123,
             project_path: Some("recording.screencraft".into()),
             screen_path: Some("screen.mp4".into()),
+            capture: None,
             control: None,
         }))
         .unwrap();
@@ -159,6 +160,7 @@ fn exercise_listener(home: PathBuf) {
                 duration_ms: 0,
                 project_path: None,
                 screen_path: None,
+                capture: None,
                 control: Some(ControlCapabilities::for_desktop()),
             }))
             .unwrap();

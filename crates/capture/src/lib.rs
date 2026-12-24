@@ -128,6 +128,16 @@ pub enum Event {
     Ended(Option<String>),
 }
 
+/// Native coordinates resolved by the backend before scaling the first frame.
+#[derive(Clone, Copy, Debug)]
+pub struct SourcePixels {
+    pub scale: f64,
+    /// X, Y, width and height in display-relative physical pixels.
+    pub area: Option<(u32, u32, u32, u32)>,
+    /// Physical origin of the display in the Windows virtual desktop.
+    pub display_origin: Option<(i32, i32)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct StartInfo {
     pub width: u32,
@@ -136,6 +146,7 @@ pub struct StartInfo {
     pub bounds: Rect,
     /// Display the capture sits on, for input coordinate mapping.
     pub display_id: Option<u32>,
+    pub source_pixels: Option<SourcePixels>,
     /// True when `Event::SystemAudio` will be produced by this capturer.
     pub provides_system_audio: bool,
 }

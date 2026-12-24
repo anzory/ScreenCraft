@@ -205,6 +205,7 @@ impl App {
                                 height: frame.height,
                                 bounds: geometry.bounds,
                                 display_id: geometry.display_id,
+                                source_pixels: None,
                                 provides_system_audio: false,
                             };
                             if let Some(pixels) =

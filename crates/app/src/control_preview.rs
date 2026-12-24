@@ -23,17 +23,17 @@ impl Recorder {
         })
     }
 
+    pub(crate) fn selected_window_title(&self) -> Option<String> {
+        let id = (self.mode == Mode::Window).then_some(self.window).flatten()?;
+        Some(self.windows().iter().find(|w| w.id == id)
+            .map_or_else(|| self.window_title.clone(), |w| w.title.clone()))
+    }
+
     pub(crate) fn capture_setup(&self, prefs: &Prefs) -> CaptureSetup {
-        let window_id = (self.mode == Mode::Window).then_some(self.window).flatten();
         let mut setup = CaptureSetup {
             mode: self.mode.name().into(),
-            window_id,
-            window_title: window_id.map(|id| {
-                self.windows()
-                    .iter()
-                    .find(|w| w.id == id)
-                    .map_or_else(|| self.window_title.clone(), |w| w.title.clone())
-            }),
+            window_id: (self.mode == Mode::Window).then_some(self.window).flatten(),
+            window_title: self.selected_window_title(),
             display_id: None,
             logical_bounds: None,
             display_pixel_area: None,
@@ -49,6 +49,7 @@ impl Recorder {
             camera_id: prefs.camera.then(|| prefs.camera_id.clone()).flatten(),
             system_audio: prefs.system_audio && self.mode != Mode::Camera,
             source_error: None,
+            warning: self.mode.capture_warning(),
         };
         if self.mode.is_private() {
             setup.microphone = false;

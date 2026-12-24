@@ -270,6 +270,7 @@ impl Source {
             height: size.1,
             bounds: geo.bounds,
             display_id: None,
+            source_pixels: None,
             provides_system_audio: false,
         };
         let source = self.clone();
