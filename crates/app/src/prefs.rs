@@ -6,6 +6,9 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    pub recorder_always_on_top: bool,
+    pub recorder_compact: bool,
+    pub recorder_window: Option<RecorderPlacement>,
     pub recordings_dir: PathBuf,
     pub fps: u32,
     pub screenshot_hotkey: String,
@@ -28,10 +31,22 @@ pub struct Prefs {
     pub dismissed_update: Option<String>,
 }
 
+/// Global physical origin and logical client size. Keep the system frame out of the saved size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecorderPlacement {
+    pub x: i32,
+    pub y: i32,
+    pub width: f32,
+    pub height: f32,
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         let base = dirs::video_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
         Self {
+            recorder_always_on_top: false,
+            recorder_compact: true,
+            recorder_window: None,
             recordings_dir: base.join("ScreenCraft"),
             fps: 30,
             stream_profiles: vec![Default::default()],

@@ -16,16 +16,7 @@ fn icon() -> eframe::egui::IconData {
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        // The recorder bar: borderless, transparent, always on top, bottom-centre of the display.
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("ScreenCraft")
-            .with_inner_size([screencraft::recorder::BAR_W, screencraft::recorder::BAR_H])
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_resizable(false)
-            .with_has_shadow(false)
-            .with_always_on_top()
-            .with_icon(icon()),
+        viewport: screencraft::app::recorder_viewport().with_icon(icon()),
         renderer: eframe::Renderer::Wgpu,
         #[cfg(windows)]
         wgpu_options: {

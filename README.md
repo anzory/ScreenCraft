@@ -60,16 +60,18 @@ Cursor and camera-motion settings:
 
 ![Cursor settings](docs/screenshots/editor-look.png)
 
-The recorder bar:
-
-![Recorder bar](docs/screenshots/recorder.png)
-
 ## What it does
 
 **Recording**
-- A floating bar at the bottom of the screen: **Display / Window / Area** (drag out the area on the
-  desktop), camera, microphone and system audio with level meters, resolution and frame rate, and a
-  3-2-1 countdown. While recording it shrinks to a timer, meters, discard and Stop.
+- Choose **Display**, **Window**, **Area** or **Camera** in the resizable recorder window.
+  Resize it to wrap the controls into rows. In a short window, choose **More** for
+  inputs, output quality and projects. Use **Back** or **Esc** to leave a picker.
+  ScreenCraft remembers the window position and size. On Windows it checks the monitor's
+  work area when restoring the window so the title bar stays accessible.
+- **Stay on top** pins the recorder. **Compact** switches to a draggable panel during
+  manual recording. Use the window icon beside the timer to expand or collapse it
+  without interrupting capture. The **Stop** button saves the recording.
+- MCP recordings always use a separate, visible recording indicator, regardless of these settings.
 - System audio and the microphone as separate, time-aligned tracks; the camera is recorded to its own file.
 - The pointer is not baked into the picture. Cursor motion, clicks and shortcuts are logged on the
   same clock so the editor can redraw, smooth and restyle them.
@@ -212,8 +214,8 @@ installer, with the version in the filename.
 
 ## Using it
 
-To let local MCP clients record with ScreenCraft, select **Allow agent recording** next
-to **Record** on the recorder bar, or open **Settings** in the editor. The native `screencraft-cli mcp`
+To let local MCP clients record with ScreenCraft, select **Allow agent recording** under
+**Window & Agent** in the recorder, or open **Settings** in the editor. The native `screencraft-cli mcp`
 uses the normal recorder and shows an MCP indicator with the recording controls.
 See the [Windows, macOS and Linux setup instructions](mcp/README.md).
 

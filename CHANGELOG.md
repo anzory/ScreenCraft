@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The recorder now uses a standard resizable window with wrapping controls, saved
+  placement and optional **Stay on top**. On Windows, restoration takes the monitor
+  work area and DPI into account.
+- Switch between the full window and a compact panel during manual recording.
+  MCP recordings keep their visible indicator and stop controls.
+
 ## 0.5.0-rc.2
 
 Windows x64 release candidate for the anzory fork. Update the desktop app and

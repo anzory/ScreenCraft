@@ -3,7 +3,7 @@
 For [synthetic background checks on Windows](#background-checks-on-windows), start
 only the MCP server. For **recording**, open ScreenCraft, choose the capture mode
 (Display, Window, Area or Camera) and inputs, then select
-**Allow agent recording** next to **Record**. The same checkbox is available in the editor's
+**Allow agent recording** under **Window & Agent**. The same checkbox is available in the editor's
 **Settings**. The permission is off on a new installation and your choice is saved across restarts. Enabling it lets processes
 running as your user control the recorder in the same desktop session on Windows, or via
 your private local socket on macOS and Linux.
@@ -213,13 +213,14 @@ requested times, frame indices and actual sample timestamps.
 
 Call `add_marker` when an event becomes visible, using the ID from `start_recording`. Each call adds one marker. The saved package keeps them in `project.json` under `markers` as `{ "timestampMs": 1234, "label": "Menu opened" }`. Cuts and playback speed changes preserve the original source times.
 
-When an agent starts a recording, the ScreenCraft recorder bar expands for the
+When an agent starts a recording, ScreenCraft switches to its MCP indicator for the
 three-second countdown without requesting keyboard focus. It says that an agent
 is using MCP and whether it will record the screen or the camera. Select **Cancel**
 to cancel the pending start. After the first captured frame, the bar switches to a
 panel with the MCP label, elapsed time and **Stop**. Select **Stop** to save.
 
-The recorder requests an always-on-top window and keeps the bar in place until
+The indicator requests an always-on-top window independently of the user's **Compact**
+and **Stay on top** preferences. ScreenCraft keeps it visible until
 saving finishes. ScreenCraft stops and saves if the controls no longer fit or the
 desktop reports that the bar was minimized or fully covered. Window visibility reporting
 depends on the desktop environment. Windows and macOS request exclusion of the

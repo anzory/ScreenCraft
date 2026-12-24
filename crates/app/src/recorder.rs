@@ -1,5 +1,10 @@
-//! The recorder: the floating bar (capture mode, inputs, output, Record), the countdown, the
-//! recording HUD and the drop-up menus, laid out like the 0.3 recorder window.
+//! Recorder controls for the native window, compact HUD and MCP indicator.
+
+mod adaptive;
+#[cfg(test)]
+mod native_tests;
+use adaptive::idle_height;
+pub(crate) use adaptive::minimum_height;
 
 use crate::icons;
 use crate::kit;
@@ -18,17 +23,13 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub const BAR_W: f32 = 1320.0;
-pub const BAR_H: f32 = 76.0;
+pub const BAR_W: f32 = 1552.0;
 const MCP_PANEL_W: f32 = 504.0;
 const MCP_ANNOUNCEMENT_H: f32 = 96.0;
 const MCP_ROW_H: f32 = 52.0;
 const MCP_CONSENT_FOOTER_H: f32 = 34.0;
 const AGENT_CHECKBOX_W: f32 = 156.0;
 const AGENT_CHECKBOX_H: f32 = 23.0;
-// Below this width the Area mode's extra output control can run into Record.
-const IDLE_FOOTER_THRESHOLD: f32 = 1310.0;
-const IDLE_FOOTER_H: f32 = 48.0;
 
 fn live_button(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
     let rect = Rect::from_center_size(center, Vec2::new(54.0, 34.0));
@@ -46,10 +47,6 @@ fn shot_button(ui: &mut egui::Ui, center: Pos2, size: f32) -> bool {
     ui.painter().rect_filled(rect, 8.0, Color32::from_white_alpha(if resp.hovered() { 36 } else { 14 }));
     icons::paint(ui, "still", Rect::from_center_size(center, Vec2::splat(18.0)), TEXT);
     resp.on_hover_text("Save PNG in Screenshots and copy to clipboard").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-}
-
-fn idle_height(width: f32) -> f32 {
-    if width < IDLE_FOOTER_THRESHOLD { BAR_H + IDLE_FOOTER_H } else { BAR_H }
 }
 
 /// Resolution choices: cap on the long side in px (0 = the display's native resolution).
@@ -268,7 +265,6 @@ pub enum Action {
     AskDiscard,
     KeepRecording,
     Discard,
-    Quit,
     OpenProject(PathBuf),
     PickArea,
     HoverWindow(Option<WindowInfo>),
@@ -520,7 +516,7 @@ impl Recorder {
         self.started_at.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0)
     }
 
-    /// The window size the current phase wants (the bar stays anchored at its bottom centre).
+    /// Desired size for transient panels and headless rendering. Normal windows are user-sized.
     pub fn window_size(&self, screen_w: f32, camera: bool) -> Vec2 {
         if self.mcp_indicator() {
             let height = if matches!(self.phase, Phase::Countdown | Phase::Starting) {
@@ -531,12 +527,12 @@ impl Recorder {
             return Vec2::new(screen_w.clamp(1.0, MCP_PANEL_W), height + MCP_CONSENT_FOOTER_H);
         }
         let menu_h = self.menu.as_ref().map(|m| menu_height(m) + 8.0 + 10.0).unwrap_or(0.0);
-        let idle_width = BAR_W.min(screen_w - 24.0);
+        let idle_width = (screen_w - 24.).clamp(400., BAR_W);
         match self.phase {
-            Phase::Idle | Phase::Starting => Vec2::new(idle_width, idle_height(idle_width) + menu_h),
-            Phase::Countdown => Vec2::new(240.0, 60.0),
-            Phase::Recording | Phase::Finishing => Vec2::new(if camera { 490.0 } else { 450.0 }, 60.0),
-            Phase::Confirm => Vec2::new(420.0, 60.0),
+            Phase::Idle => Vec2::new(idle_width, idle_height(idle_width).max(menu_h + 48.)),
+            Phase::Countdown | Phase::Starting => Vec2::new(240.0, 60.0),
+            Phase::Recording | Phase::Finishing => Vec2::new(screen_w.clamp(400., if camera { 580. } else { 530. }), 60.0),
+            Phase::Confirm => Vec2::new(screen_w.clamp(400., 440.), 60.0),
         }
     }
 
@@ -744,48 +740,70 @@ impl Recorder {
         if self.mcp_indicator() {
             return self.draw_mcp_panel(ui);
         }
-        let mut action = Action::None;
         let full = ui.max_rect();
-        let bar_h = if matches!(self.phase, Phase::Idle | Phase::Starting) { idle_height(full.width()) } else { 60.0 };
-        let bar = Rect::from_min_max(Pos2::new(full.min.x, full.max.y - bar_h), full.max);
-        // bar background: rgba(11,16,26,.96), 1px line-2, radius 14, soft shadow
-        let painter = ui.painter();
-        painter.rect_filled(bar.expand(1.0).translate(Vec2::new(0.0, 6.0)), CornerRadius::same(16), Color32::from_black_alpha(36));
-        painter.rect_filled(bar, CornerRadius::same(14), Color32::from_rgba_unmultiplied(11, 16, 26, 245));
-        painter.rect_stroke(bar, CornerRadius::same(14), Stroke::new(1.0, LINE_2), StrokeKind::Inside);
-
-        let grab = ui.interact(bar, ui.id().with("bar-drag"), Sense::drag());
-        if grab.drag_started() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        ui.painter().rect_filled(full, 0.0, BG);
+        if self.phase == Phase::Idle && self.menu.is_some() {
+            return self.draw_menu(ui, full, prefs);
         }
-        if grab.hovered() && self.menu.is_none() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        let idle = self.phase == Phase::Idle;
+        let width = if idle { full.width().clamp(400.0, BAR_W) } else { full.width().min(600.0) };
+        let height = if !idle { 60.0 } else if full.height() + 0.5 < idle_height(width) {
+            minimum_height(width)
+        } else { idle_height(width) };
+        let header = full.height() >= height + 58. && (idle || !prefs.recorder_compact);
+        let offset = if header { 20. } else { 0. };
+        let bar = Rect::from_center_size(full.center() + Vec2::new(0., offset), Vec2::new(width, height));
+        if header {
+            let source = match self.mode {
+                Mode::Display => self.area_display().map(|d| format!("{}  ·  {} × {}", d.name,
+                    (d.width * d.scale).round() as u32, (d.height * d.scale).round() as u32))
+                    .unwrap_or_else(|| "Display".into()),
+                Mode::Window => self.selected_window_title().filter(|s| !s.is_empty()).unwrap_or_else(|| "Choose a window".into()),
+                Mode::Area => self.area.map(|r| format!("Area  ·  {:.0} × {:.0} pt", r.width, r.height))
+                    .unwrap_or_else(|| "Select an area".into()),
+                Mode::Camera => if prefs.camera_label.is_empty() { "Camera".into() } else { prefs.camera_label.clone() },
+                #[cfg(windows)]
+                Mode::PrivateDesktop => "Private desktop".into(),
+            };
+            let y = bar.top() - 23.;
+            let info = kit::fit_text(ui, &source, 14., width - 122.);
+            ui.painter().text(Pos2::new(bar.left() + 12., y), Align2::LEFT_CENTER, info, kit::font(14.), TEXT);
+            ui.painter().text(Pos2::new(bar.right() - 12., y), Align2::RIGHT_CENTER, format!("{} fps", prefs.fps), kit::font(13.), MUTED);
         }
-
-        match self.phase {
-            Phase::Idle | Phase::Starting => {
-                // Capture has already been dispatched. Keep the chosen source
-                // stable until the controller returns its startup result.
-                if self.phase == Phase::Starting { ui.disable(); }
-                let a = self.draw_idle(ui, bar, prefs);
-                if !matches!(a, Action::None) {
-                    action = a;
+        let compact = !idle && prefs.recorder_compact;
+        if compact {
+            let grab = ui.interact(full, ui.id().with("bar-drag"), Sense::drag());
+            if grab.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            grab.on_hover_cursor(egui::CursorIcon::Grab);
+        }
+        let draw = |ui: &mut egui::Ui, bar: Rect, rec: &mut Self, prefs: &mut Prefs| {
+            ui.painter().rect_filled(bar, 10.0, PANEL);
+            match rec.phase {
+                Phase::Idle => rec.draw_idle(ui, bar, prefs),
+                Phase::Countdown => rec.draw_countdown(ui, bar),
+                Phase::Starting => {
+                    ui.painter().text(bar.left_center() + Vec2::new(16., 0.), Align2::LEFT_CENTER,
+                        "Starting…", kit::font(15.), TEXT);
+                    if stop_button(ui, bar, "Cancel", 0.).clicked() { Action::Cancel } else { Action::None }
                 }
+                Phase::Recording | Phase::Finishing => rec.draw_hud(ui, bar, prefs),
+                Phase::Confirm => rec.draw_confirm(ui, bar),
             }
-            Phase::Countdown => action = self.draw_countdown(ui, bar),
-            Phase::Recording | Phase::Finishing => action = self.draw_hud(ui, bar),
-            Phase::Confirm => action = self.draw_confirm(ui, bar),
-        }
-        // menu above the bar
-        if self.phase == Phase::Idle {
-            let a = self.draw_menu(ui, full, bar, prefs);
-            if !matches!(a, Action::None) {
-                action = a;
-            }
-        }
+        };
+        let action = if idle && !full.expand(0.5).contains_rect(bar) {
+            // Very short snapped windows and unusually high DPI still expose every control.
+            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                let (content, _) = ui.allocate_exact_size(bar.size(), Sense::hover());
+                draw(ui, content, self, prefs)
+            }).inner
+        } else {
+            draw(ui, bar, self, prefs)
+        };
         // error toast over the bar
         if let Some((msg, _)) = self.error.clone() {
-            let r = bar.shrink(0.0);
+            let r = bar.intersect(full);
             let resp = ui.interact(r, ui.id().with("err"), Sense::click());
             ui.painter().rect_filled(r, CornerRadius::same(14), Color32::from_rgba_unmultiplied(58, 17, 23, 247));
             ui.painter().rect_stroke(r, CornerRadius::same(14), Stroke::new(1.0, Color32::from_rgb(0x7b, 0x22, 0x30)), StrokeKind::Inside);
@@ -942,211 +960,6 @@ impl Recorder {
         action
     }
 
-    fn draw_idle(&mut self, ui: &mut egui::Ui, bar: Rect, prefs: &mut Prefs) -> Action {
-        let mut action = Action::None;
-        let cy = bar.min.y + BAR_H / 2.0;
-        let mut x = bar.min.x + 12.0;
-        let loading = !self.mode.is_private() && self.live.any_loading(prefs);
-        // close
-        let close_center = if cfg!(windows) {
-            Pos2::new(bar.right() - 12.0 - 15.0, bar.top() + 4.0 + 15.0)
-        } else {
-            Pos2::new(x + 15.0, cy)
-        };
-        let close = Rect::from_center_size(close_center, Vec2::splat(30.0));
-        {
-            let resp = ui.interact(close, ui.id().with("close"), Sense::click());
-            let hov = resp.hovered();
-            ui.painter().rect_filled(close, CornerRadius::same(9), if hov { alpha(DANGER, 0.15) } else { Color32::TRANSPARENT });
-            ui.painter().rect_stroke(close, CornerRadius::same(9), Stroke::new(1.0, if hov { DANGER } else { LINE_2 }), StrokeKind::Inside);
-            let col = if hov { Color32::from_rgb(0xff, 0x9a, 0xa5) } else { Color32::from_rgb(0xb9, 0xc3, 0xd6) };
-            let c = close.center();
-            for (a, b) in [((-5.0, -5.0), (5.0, 5.0)), ((5.0, -5.0), (-5.0, 5.0))] {
-                ui.painter().line_segment([c + Vec2::new(a.0, a.1), c + Vec2::new(b.0, b.1)], Stroke::new(2.2, col));
-            }
-            if resp.on_hover_text("Quit ScreenCraft").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                action = Action::Quit;
-            }
-        }
-        let sep = |ui: &egui::Ui, x: &mut f32| {
-            ui.painter().line_segment([Pos2::new(*x + 0.5, cy - 20.0), Pos2::new(*x + 0.5, cy + 20.0)], Stroke::new(1.0, LINE_2));
-            *x += 1.0 + 4.0 + 10.0 - 2.0;
-        };
-        if !cfg!(windows) {
-            x += close.width() + 10.0;
-            sep(ui, &mut x);
-        }
-
-        // ---- capture group
-        let cap_top = cy - 25.0;
-        let group_caption = |ui: &egui::Ui, x: f32, text: &str| {
-            kit::spaced_text(ui, Pos2::new(x + 2.0, cap_top), &text.to_uppercase(), 9.5, MUTED, 1.14);
-        };
-        group_caption(ui, x, "Capture");
-        let seg_y = cap_top + 17.0;
-        let modes = [(Mode::Display, "Display", "monitor"), (Mode::Window, "Window", "window"), (Mode::Area, "Area", "area"), (Mode::Camera, "Camera", "camera")];
-        let widths: Vec<f32> = modes.iter().map(|(_, l, _)| 10.0 * 2.0 + 17.0 + 7.0 + kit::text_width(ui, l, 12.5) + 1.0).collect();
-        let seg_w: f32 = widths.iter().sum();
-        let seg = Rect::from_min_size(Pos2::new(x, seg_y), Vec2::new(seg_w, 34.0));
-        let mut mx = x;
-        let mut clicked_mode = None;
-        for (i, (m, label, icon)) in modes.iter().enumerate() {
-            let r = Rect::from_min_size(Pos2::new(mx, seg_y), Vec2::new(widths[i], 34.0));
-            let resp = ui.interact(r, ui.id().with(("mode", i)), Sense::click());
-            let on = self.mode == *m || (self.mode.is_private() && *m == Mode::Window);
-            let last = modes.len() - 1;
-            let cr = CornerRadius { nw: if i == 0 { 9 } else { 0 }, sw: if i == 0 { 9 } else { 0 }, ne: if i == last { 9 } else { 0 }, se: if i == last { 9 } else { 0 } };
-            if on {
-                ui.painter().rect_filled(r.shrink(1.0), cr, ACCENT);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(r.shrink(1.0), cr, Color32::from_white_alpha(13));
-            }
-            let fg = if on { Color32::WHITE } else { Color32::from_rgb(0xb9, 0xc3, 0xd6) };
-            icons::paint(ui, icon, Rect::from_center_size(Pos2::new(r.min.x + 10.0 + 8.5, cy_of(r)), Vec2::splat(17.0)), fg);
-            ui.painter().text(Pos2::new(r.min.x + 10.0 + 24.0, cy_of(r)), Align2::LEFT_CENTER, label, kit::font(12.5), fg);
-            if i < last {
-                ui.painter().line_segment([Pos2::new(r.max.x - 0.5, r.min.y), Pos2::new(r.max.x - 0.5, r.max.y)], Stroke::new(1.0, LINE_2));
-            }
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                clicked_mode = Some((*m, r));
-            }
-            mx += widths[i];
-        }
-        ui.painter().rect_stroke(seg, CornerRadius::same(9), Stroke::new(1.0, LINE_2), StrokeKind::Inside);
-        x += seg_w + 10.0;
-        if let Some((m, r)) = clicked_mode {
-            let left = (r.min.x - ui.max_rect().min.x).max(8.0);
-            action = self.choose_mode(m, left, prefs);
-        }
-        sep(ui, &mut x);
-
-        // ---- inputs group
-        let left0 = ui.max_rect().min.x;
-        let oy = seg_y;
-        if self.mode.is_private() {
-            #[cfg(windows)]
-            {
-                group_caption(ui, x, "Private desktop  ·  video only");
-                let label = self.private_source.as_ref().map(|s| {
-                    let (w,h) = s.size();
-                    format!("Private desktop  ·  {w} × {h}")
-                }).unwrap_or_else(|| "Connect private desktop…".to_string());
-                let (r, resp) = opt_button_chev(ui, Pos2::new(x, oy), "window", &label, 282.0);
-                if resp.clicked() { action = Action::PrivateDesktop; }
-                x += r.width() + 10.0;
-            }
-        } else {
-            group_caption(ui, x, "Inputs");
-            let cam_label = if prefs.camera { if prefs.camera_label.is_empty() { "Camera".to_string() } else { prefs.camera_label.clone() } } else { "No camera".to_string() };
-            let mic_label = if prefs.microphone { if prefs.microphone_name.is_empty() { "Microphone".to_string() } else { prefs.microphone_name.clone() } } else { "No microphone".to_string() };
-            let sys_label = if prefs.system_audio { "System audio" } else { "No system audio" };
-            let (mic_level, sys_level) = self.live.levels();
-            let cam_tex = self.live.camera_texture();
-            let opts: [(&str, String, bool, MenuKind, f32, bool, Option<egui::TextureId>); 3] = [
-                ("camera", cam_label, prefs.camera, MenuKind::Camera, 0.0, self.live.loading(crate::live::Input::Camera, prefs), cam_tex),
-                ("mic", mic_label, prefs.microphone, MenuKind::Mic, mic_level, self.live.loading(crate::live::Input::Mic, prefs), None),
-                ("audio", sys_label.to_string(), prefs.system_audio, MenuKind::Sys, sys_level, self.live.loading(crate::live::Input::Sys, prefs), None),
-            ];
-            let mut toggled: Option<(MenuKind, f32)> = None;
-            for (icon, label, on, kind, level, is_loading, tex) in opts {
-                // nothing plays "on the computer" in a talking-head video
-                if self.mode == Mode::Camera && kind == MenuKind::Sys {
-                    continue;
-                }
-                let (r, resp) = opt_button(ui, Pos2::new(x, oy), icon, &label, on, 108.0, level, is_loading, tex);
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !is_loading {
-                    toggled = Some((kind, (r.min.x - left0).clamp(8.0, BAR_W - 320.0)));
-                }
-                x += r.width() + 6.0;
-            }
-            x += 4.0;
-            if let Some((kind, left)) = toggled {
-                self.click_input(kind, left, prefs);
-            }
-        }
-        sep(ui, &mut x);
-
-        // ---- output group
-        group_caption(ui, x, "Output");
-        let res = RESOLUTIONS.iter().find(|r| r.0 == prefs.max_long_side).unwrap_or(&RESOLUTIONS[0]);
-        let qual = format!("{} · {} fps", res.2, prefs.fps);
-        let (r, resp) = opt_button_chev(ui, Pos2::new(x, oy), "chart", &qual, 138.0);
-        if resp.on_hover_text("Resolution & frame rate").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            let items = self.quality_items(prefs);
-            self.toggle_menu(MenuKind::Quality, items, (r.min.x - left0).clamp(8.0, BAR_W - 320.0));
-        }
-        x += r.width() + 6.0;
-        if matches!(self.mode, Mode::Area | Mode::Camera) {
-            let tip = if self.mode == Mode::Camera { "Record vertically (9:16), like a phone video" } else { "Keep the area 9:16 while you draw it" };
-            let (r, resp) = toggle_chip(ui, Pos2::new(x, oy), "9:16", prefs.vertical);
-            if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                prefs.vertical = !prefs.vertical;
-                prefs.save();
-                // a different shape needs a fresh area pick
-                if self.mode == Mode::Area {
-                    self.area = None;
-                }
-            }
-            x += r.width() + 6.0;
-        }
-        let (r, resp) = opt_button_icon_right(ui, Pos2::new(x, oy), "Projects", "folder");
-        if resp.on_hover_text("Open projects").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            let items = self.folder_items(prefs);
-            self.toggle_menu(MenuKind::Folder, items, (r.min.x - left0).clamp(8.0, BAR_W - 320.0));
-        }
-
-        // ---- record
-        let rec_w = 16.0 * 2.0 + 14.0 + 9.0 + kit::text_width(ui, "Record", 13.5);
-        let right = if cfg!(windows) { close.left() - 12.0 } else { bar.right() - 12.0 };
-        let rec_x = right - rec_w;
-        let in_footer = bar.height() > BAR_H;
-        let beside_record = rec_x - r.max.x >= AGENT_CHECKBOX_W + 122.0;
-        let (checkbox, rec_y, rec_h) = if in_footer {
-            let row_y = bar.min.y + BAR_H + IDLE_FOOTER_H / 2.0;
-            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 112.0, row_y - AGENT_CHECKBOX_H / 2.0), row_y - 19.0, 38.0)
-        } else if beside_record {
-            (Pos2::new(rec_x - AGENT_CHECKBOX_W - 112.0, cy - AGENT_CHECKBOX_H / 2.0), cy - 23.0, 46.0)
-        } else {
-            let top = bar.min.y + 3.0;
-            (Pos2::new(right - AGENT_CHECKBOX_W, top), top + AGENT_CHECKBOX_H + 5.0, 36.0)
-        };
-        let rec = Rect::from_min_size(Pos2::new(rec_x, rec_y), Vec2::new(rec_w, rec_h));
-        if live_button(ui, Pos2::new(rec.left() - 78.0, rec.center().y), false) {
-            action = Action::Live;
-        }
-        if shot_button(ui, Pos2::new(rec.left() - 26.0, rec.center().y), 36.0) {
-            action = Action::Screenshot;
-        }
-        if let Some(change) = agent_checkbox(
-            ui, Rect::from_min_size(checkbox, Vec2::new(AGENT_CHECKBOX_W, AGENT_CHECKBOX_H)),
-            self.agent_recording_allowed,
-        ) {
-            action = change;
-        }
-        let resp = ui.interact(rec, ui.id().with("rec"), if loading { Sense::hover() } else { Sense::click() });
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, !loading && ui.is_enabled(), "Record"));
-        let hov = resp.hovered() && !loading;
-        let col = if hov { ACCENT_2 } else { ACCENT };
-        ui.painter().rect_filled(rec, CornerRadius::same(10), if loading { alpha(col, 0.5) } else { col });
-        ui.painter().rect_stroke(rec, CornerRadius::same(10), Stroke::new(1.0, Color32::from_white_alpha(46)), StrokeKind::Inside);
-        // the logo's four corner marks
-        let marks = Rect::from_min_max(Pos2::new(rec.min.x + 6.0, rec.min.y + 8.0), Pos2::new(rec.max.x - 6.0, rec.max.y - 8.0));
-        let mc = Color32::from_white_alpha(178);
-        let l = 7.0;
-        for (corner, dx, dy) in [(marks.left_top(), 1.0, 1.0), (marks.right_top(), -1.0, 1.0), (marks.left_bottom(), 1.0, -1.0), (marks.right_bottom(), -1.0, -1.0)] {
-            ui.painter().line_segment([corner, corner + Vec2::new(l * dx, 0.0)], Stroke::new(1.0, mc));
-            ui.painter().line_segment([corner, corner + Vec2::new(0.0, l * dy)], Stroke::new(1.0, mc));
-        }
-        let dot = Pos2::new(rec.min.x + 16.0 + 7.0, rec.center().y);
-        ui.painter().circle_filled(dot, 10.0, Color32::from_white_alpha(71));
-        ui.painter().circle_filled(dot, 7.0, Color32::WHITE);
-        ui.painter().text(Pos2::new(rec.min.x + 16.0 + 14.0 + 9.0, rec.center().y), Align2::LEFT_CENTER, "Record", kit::font(13.5), Color32::WHITE);
-        if resp.on_hover_cursor(if loading { egui::CursorIcon::NotAllowed } else { egui::CursorIcon::PointingHand }).clicked() && !loading {
-            action = Action::Record;
-        }
-        action
-    }
-
     fn choose_mode(&mut self, m: Mode, left: f32, prefs: &mut Prefs) -> Action {
         self.close_menu();
         // Opening the menu alone must never re-enable display capture.
@@ -1241,8 +1054,8 @@ impl Recorder {
         }
     }
 
-    /// The drop-up menu, rebuilt from live data each frame it is open (device lists arrive late).
-    fn draw_menu(&mut self, ui: &mut egui::Ui, full: Rect, bar: Rect, prefs: &mut Prefs) -> Action {
+    /// An in-window picker replaces the controls, so opening it never moves or resizes a snapped window.
+    fn draw_menu(&mut self, ui: &mut egui::Ui, full: Rect, prefs: &mut Prefs) -> Action {
         let Some(kind) = self.menu.as_ref().map(|m| m.kind) else { return Action::None };
         // refresh the items that depend on late-arriving lists
         let items = match kind {
@@ -1256,10 +1069,13 @@ impl Recorder {
             m.items = items;
         }
         let Some(menu) = self.menu.as_ref() else { return Action::None };
-        let h = menu_height(menu);
-        let w = menu_width(ui, menu);
-        let left = (full.min.x + menu.left).min(full.max.x - w - 8.0).max(full.min.x + 8.0);
-        let rect = Rect::from_min_size(Pos2::new(left, bar.min.y - 8.0 - h), Vec2::new(w, h));
+        let w = menu_width(ui, menu).min((full.width() - 16.).max(1.));
+        let h = menu_height(menu).min((full.height() - 48.).max(1.));
+        let left = (full.left() + menu.left).min(full.right() - w - 8.).max(full.left() + 8.);
+        let top = full.center().y - (h + 36.) / 2.;
+        let back = Rect::from_min_size(Pos2::new(left, top), Vec2::new(82., 30.));
+        let rect = Rect::from_min_size(Pos2::new(left, top + 36.), Vec2::new(w, h));
+        let dismiss = ui.place(back, egui::Button::new("‹  Back")).clicked();
         ui.painter().rect_filled(rect.translate(Vec2::new(0.0, 8.0)).expand(2.0), CornerRadius::same(13), Color32::from_black_alpha(60));
         ui.painter().rect_filled(rect, CornerRadius::same(11), Color32::from_rgba_unmultiplied(13, 19, 30, 250));
         ui.painter().rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, LINE_2), StrokeKind::Inside);
@@ -1308,8 +1124,9 @@ impl Recorder {
             }
         } else {
             // a click anywhere else closes it
-            let outside = ui.ctx().input(|i| i.pointer.any_pressed()) && ui.ctx().input(|i| i.pointer.interact_pos()).map(|p| !rect.contains(p)).unwrap_or(false);
-            if outside {
+            let outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos()
+                .is_some_and(|p| !rect.contains(p) && !back.contains(p)));
+            if dismiss || outside {
                 self.close_menu();
                 action = Action::HoverWindow(None);
             } else if kind == MenuKind::Windows {
@@ -1333,12 +1150,25 @@ impl Recorder {
         a
     }
 
-    fn draw_hud(&mut self, ui: &mut egui::Ui, bar: Rect) -> Action {
+    fn draw_hud(&mut self, ui: &mut egui::Ui, bar: Rect, prefs: &mut Prefs) -> Action {
         let mut action = Action::None;
         let cy = bar.center().y;
         let mut x = bar.min.x + 12.0;
         let finishing = self.phase == Phase::Finishing;
-        if let Some(tex) = self.live.camera_texture().filter(|_| !finishing && !self.mode.is_private()) {
+        if !finishing {
+            let toggle = Rect::from_min_size(Pos2::new(x, cy - 17.), Vec2::splat(34.));
+            let label = if prefs.recorder_compact { "Expand recorder" } else { "Compact recorder" };
+            let resp = ui.interact(toggle, ui.id().with("compact"), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+            ui.painter().rect_filled(toggle, 7., if resp.hovered() { RAISE } else { PANEL_2 });
+            let icon = Rect::from_center_size(toggle.center(), Vec2::new(18., if prefs.recorder_compact { 15. } else { 8. }));
+            ui.painter().rect_stroke(icon, 2., Stroke::new(1.5, TEXT), StrokeKind::Inside);
+            if resp.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                prefs.recorder_compact = !prefs.recorder_compact;
+            }
+            x += 44.;
+        }
+        if let Some(tex) = self.live.camera_texture().filter(|_| !finishing && !self.mode.is_private() && bar.width() >= 540.) {
             let r = Rect::from_min_size(Pos2::new(x, cy - 17.0), Vec2::splat(34.0));
             ui.painter().image(tex, r, Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0)), Color32::WHITE);
             x += 34.0 + 14.0;
@@ -1357,9 +1187,10 @@ impl Recorder {
         ui.painter().galley(Pos2::new(x, cy - g.size().y / 2.0), g, TEXT);
         x += w + 14.0;
         if !finishing {
-            if self.mode.is_private() {
+            let room_for_meters = x + 84. <= bar.right() - 246.;
+            if self.mode.is_private() && room_for_meters {
                 ui.painter().text(Pos2::new(x, cy), Align2::LEFT_CENTER, "Private", kit::font(13.0), TEXT);
-            } else if let Some(s) = &self.stats {
+            } else if let Some(s) = self.stats.as_ref().filter(|_| room_for_meters && !self.mode.is_private()) {
                 for (lvl, tip) in [(s.mic_peak(), "Microphone"), (s.system_peak(), "System audio")] {
                     let r = Rect::from_min_size(Pos2::new(x, cy - 2.5), Vec2::new(34.0, 5.0));
                     ui.painter().rect_filled(r, CornerRadius::same(3), Color32::from_white_alpha(36));
@@ -1420,10 +1251,6 @@ impl Recorder {
         }
         a
     }
-}
-
-fn cy_of(r: Rect) -> f32 {
-    r.center().y
 }
 
 fn mcp_elapsed(seconds: u64) -> String {
@@ -1898,24 +1725,6 @@ fn format_time(secs: u64) -> String {
         format!("{} h ago", ago / 3600)
     } else {
         format!("{} days ago", ago / 86_400)
-    }
-}
-
-#[cfg(all(test, windows))]
-#[test]
-fn idle_recorder_reserves_the_top_right_corner_for_quit() {
-    let ctx = egui::Context::default();
-    let mut prefs = Prefs::default();
-    let mut recorder = Recorder::new(&ctx, &prefs);
-    for width in [BAR_W, 1000.0] {
-        let bar = Rect::from_min_size(Pos2::new(20.0, 40.0), Vec2::new(width, BAR_H));
-        ctx.run_ui(Default::default(), |ui| {
-            recorder.draw_idle(ui, bar, &mut prefs);
-            let quit = ctx.read_response(ui.id().with("close")).unwrap().rect;
-            let record = ctx.read_response(ui.id().with("rec")).unwrap().rect;
-            assert!(quit.contains(bar.right_top() + Vec2::new(-24.0, 16.0)));
-            assert!(record.right() < quit.left());
-        }).textures_delta.clear();
     }
 }
 

@@ -1,12 +1,11 @@
-//! Application shell: the recorder bar is the root window (bottom-centre, always on top); every
-//! open project gets its own editor window, like the 0.3 app.
+//! The native recorder owns the event loop. Each project opens in its own editor window.
 
 use crate::editor::EditorState;
 use crate::prefs::Prefs;
 use crate::recorder::{Action, Evt, Mode, Phase, Recorder};
 use crate::recording_sessions::Sessions;
 use screencraft_control::{Command, ControlCapabilities, GuidedExportParams, Listener, Reply, Request, Responder, Snapshot};
-use eframe::egui::{self, Pos2, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use eframe::egui::{self, Pos2, ViewportBuilder, ViewportCommand, ViewportId};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use screencraft_core::project::Rect as PRect;
@@ -35,6 +34,8 @@ fn set_transparent_window_background(handle: std::num::NonZeroIsize) {
 
 #[cfg(windows)]
 mod private_desktop;
+mod recorder_window;
+pub use recorder_window::recorder_viewport;
 mod screenshots;
 mod streams;
 
@@ -73,8 +74,7 @@ pub struct App {
     autorecord_started: bool,
     /// Without a window (screenshots and tests): the editor draws inline.
     headless: bool,
-    /// The window size last asked for, so the bar is only moved when something changed.
-    applied: Option<(Vec2, Phase, bool)>,
+    recorder_window: recorder_window::RecorderWindow,
     area_picker: Option<crate::area::Picker>,
     show_permissions: bool,
     /// Highlight outline on the screen while hovering a window in the menu.
@@ -83,7 +83,6 @@ pub struct App {
     pending_open: Vec<std::path::PathBuf>,
     /// Recordings just finished: their zooms are generated the first time they open.
     fresh: Vec<std::path::PathBuf>,
-    quit: bool,
     discard_after_stop: bool,
     /// Native window handle (Windows), to keep the recording bar out of the capture.
     native_window: Option<isize>,
@@ -247,14 +246,13 @@ impl App {
             autorecord: std::env::var("SCREENCRAFT_AUTORECORD").ok().and_then(|v| v.parse().ok()),
             autorecord_started: false,
             headless: false,
-            applied: None,
+            recorder_window: Default::default(),
             area_picker: None,
             show_permissions: false,
             hover_window: None,
             compressor: None,
             pending_open: Vec::new(),
             fresh: Vec::new(),
-            quit: false,
             discard_after_stop: false,
             native_window: None,
             shot: std::env::var_os("SCREENCRAFT_SHOT").map(|p| Shot {
@@ -359,10 +357,7 @@ impl App {
         self.stop_on_start = false;
         self.discard_after_stop = false;
         if from_mcp {
-            // place_bar brings the existing recorder back from its parked position.
-            // Showing it again would make it the key window on macOS.
             ctx.send_viewport_cmd(ViewportCommand::Title("ScreenCraft — MCP recording".into()));
-            self.applied = None;
         }
         self.rec.phase = Phase::Countdown;
         self.rec.countdown_at = Some(Instant::now());
@@ -399,7 +394,7 @@ impl App {
                 self.rec.phase = Phase::Idle;
                 self.sessions.start_failed("Recording countdown cancelled in ScreenCraft");
             }
-            Phase::Starting if self.rec.started_by_mcp => {
+            Phase::Starting => {
                 let message = if discard {
                     "Recording cancelled in ScreenCraft during startup"
                 } else {
@@ -725,12 +720,6 @@ impl App {
             Action::AskDiscard => self.rec.phase = Phase::Confirm,
             Action::KeepRecording => self.rec.phase = Phase::Recording,
             Action::Discard => self.finish_recording(ctx, true),
-            Action::Quit => {
-                if !matches!(self.rec.phase, Phase::Recording | Phase::Countdown | Phase::Confirm) && self.save_before_quit(ctx) {
-                    self.quit = true;
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                }
-            }
             Action::OpenProject(dir) => self.pending_open.push(dir),
             Action::PickArea => self.pick_area(ctx),
             Action::HoverWindow(w) => self.hover_window = w,
@@ -739,75 +728,6 @@ impl App {
         }
     }
 
-    /// Keep the bar's window the size the current phase wants, anchored at its bottom centre.
-    fn place_bar(&mut self, ctx: &egui::Context) {
-        let screen_w = self.rec.displays().iter().find(|d| d.is_main).map(|d| d.width as f32).unwrap_or(1440.0);
-        let camera = self.prefs.camera;
-        // While an editor is open the bar steps aside (a 1px window parked off screen keeps the
-        // app's event loop running); it comes back when the last editor closes.
-        if !self.editors.is_empty() && self.rec.phase == Phase::Idle {
-            let key = (Vec2::splat(1.0), Phase::Idle, true);
-            if self.applied != Some(key) {
-                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::splat(1.0)));
-                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(-20000.0, -20000.0)));
-                self.applied = Some(key);
-            }
-            return;
-        }
-        if matches!(self.applied, Some((v, _, true)) if v == Vec2::splat(1.0)) {
-            self.applied = None;
-        }
-        let want = self.rec.window_size(screen_w, camera);
-        let key = (want, self.rec.phase, self.rec.menu.is_some());
-        if self.rec.mcp_indicator() {
-            // Return from the editor's parked position and keep the whole indicator on one display.
-            let monitor = self.rec.displays().iter().find(|d| d.is_main).or_else(|| self.rec.displays().first());
-            let bounds = monitor.map(|d| egui::Rect::from_min_size(
-                Pos2::new(d.x as f32, d.y as f32), Vec2::new(d.width as f32, d.height as f32),
-            ));
-            let outer = ctx.input(|i| i.viewport().outer_rect);
-            if let Some(bounds) = bounds {
-                let offscreen = outer.is_some_and(|r| !bounds.expand(2.0).contains_rect(r));
-                if self.applied != Some(key) || offscreen {
-                    let x = (bounds.center().x - want.x / 2.0).max(bounds.min.x);
-                    let y = (bounds.max.y - want.y - 90.0).max(bounds.min.y);
-                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
-                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(x, y)));
-                    self.applied = Some(key);
-                }
-                return;
-            }
-        }
-        if self.applied == Some(key) {
-            return;
-        }
-        let (outer, first) = ctx.input(|i| (i.viewport().outer_rect, self.applied.is_none()));
-        let docked = matches!(self.rec.phase, Phase::Idle | Phase::Starting);
-        let pos = match (outer, first, docked) {
-            (Some(o), false, _) => {
-                // keep the bottom centre where it is
-                let cx = o.center().x;
-                let bottom = o.max.y;
-                Pos2::new(cx - want.x / 2.0, bottom - want.y)
-            }
-            _ => {
-                let d = self.rec.displays().iter().find(|d| d.is_main).cloned();
-                let (dx, dy, dw, dh) = d.map(|d| (d.x as f32, d.y as f32, d.width as f32, d.height as f32)).unwrap_or((0.0, 0.0, 1440.0, 900.0));
-                Pos2::new(dx + (dw - want.x) / 2.0, dy + dh - want.y - 90.0)
-            }
-        };
-        // after a recording the bar returns to its dock
-        let pos = if docked && matches!(self.applied, Some((_, p, _)) if !matches!(p, Phase::Idle | Phase::Starting)) {
-            let d = self.rec.displays().iter().find(|d| d.is_main).cloned();
-            let (dx, dy, dw, dh) = d.map(|d| (d.x as f32, d.y as f32, d.width as f32, d.height as f32)).unwrap_or((0.0, 0.0, 1440.0, 900.0));
-            Pos2::new(dx + (dw - want.x) / 2.0, dy + dh - want.y - 90.0)
-        } else {
-            pos
-        };
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
-        self.applied = Some(key);
-    }
 }
 
 impl eframe::App for App {
@@ -836,21 +756,25 @@ impl eframe::App for App {
                 self.revoke_control(ctx);
             }
         }
+        let close = ctx.input(|i| i.viewport().close_requested());
+        if close && self.rec.phase != Phase::Idle {
+            // Never drop an in-flight capture or abandon the encoder on Alt+F4.
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.finish_recording(ctx, false);
+        } else if close && !self.save_before_quit(ctx) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
         if self.rec.mcp_indicator() {
-            let (close, minimized, occluded) = ctx.input(|i| {
+            let (minimized, occluded) = ctx.input(|i| {
                 let viewport = i.viewport();
-                (viewport.close_requested(), viewport.minimized == Some(true), viewport.occluded == Some(true))
+                (viewport.minimized == Some(true), viewport.occluded == Some(true))
             });
             // A new countdown may be restoring the recorder from its parked editor position.
             let covered = occluded && (self.rec.phase != Phase::Countdown || self.rec.mcp_banner_drawn);
-            if close || minimized || covered {
-                if close { ctx.send_viewport_cmd(ViewportCommand::CancelClose); }
+            if minimized || covered {
                 if minimized { ctx.send_viewport_cmd(ViewportCommand::Minimized(false)); }
                 self.finish_recording(ctx, false);
             }
-        }
-        if !self.quit && ctx.input(|i| i.viewport().close_requested()) && !self.save_before_quit(ctx) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         self.pump_events(ctx);
         self.pump_stream(ctx);
@@ -922,9 +846,9 @@ impl App {
 
         // A preview belongs to the menu row hovered in this frame.
         self.hover_window = None;
-        let a = egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(ui, |ui| self.rec.show(ui, &mut self.prefs)).inner;
+        let a = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.rec.show(ui, &mut self.prefs)).inner;
         self.handle_action(&ctx, a);
-        self.place_bar(&ctx);
+        self.recorder_window.update(&ctx, self.native_window, &self.rec, &mut self.prefs);
 
         // editors, one window each
         let mut open_requests: Vec<std::path::PathBuf> = Vec::new();
@@ -1100,9 +1024,6 @@ impl App {
             if let Some(allowed) = change {
                 self.set_agent_recording_allowed(&ctx, allowed);
             }
-        }
-        if self.quit {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
         }
     }
 }
