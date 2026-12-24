@@ -131,7 +131,9 @@ impl StreamAligner {
         let expected_now = self.expected_frame(pts + (self.window.len() as u64 * 1_000_000_000 / self.in_rate as u64));
         let err_now = expected_now - (self.emitted as i64 + (self.window.len() as f64 * OUT_RATE as f64 / self.in_rate) as i64);
         let nudge = (err_now as f64 / (OUT_RATE as f64 * 2.0)).clamp(-MAX_NUDGE, MAX_NUDGE);
-        let step = self.in_rate / OUT_RATE as f64 * (1.0 + nudge);
+        // A positive error means we need MORE output samples from the same
+        // input. Advance less per output sample so the error shrinks.
+        let step = self.in_rate / OUT_RATE as f64 * (1.0 - nudge);
 
         // Emit every output frame whose 4-tap neighbourhood is available.
         while self.pos + 2.0 < self.window.len() as f64 {
