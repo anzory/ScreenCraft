@@ -7,7 +7,11 @@ use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, 
 pub const CELL: u32 = 128;
 pub const REF_H: f32 = 80.0;
 pub const KINDS: u32 = 9;
-pub const STYLES: u32 = 4; // macos, light, accent, dot
+const ATLAS_STYLES: u32 = 4; // macos, light, accent, dot
+pub const STYLES: u32 = ATLAS_STYLES * 2; // palette rows followed by fill mask rows
+pub const LASER_STYLE: u32 = ATLAS_STYLES;
+const LASER_COLOR: [u8; 3] = [255, 54, 72];
+const FORBIDDEN_COLOR: [u8; 4] = [220, 38, 38, 255];
 
 /// Hotspot inside a cell, in px.
 pub const HOTSPOT: [(f32, f32); 9] = [
@@ -41,6 +45,29 @@ fn style_colors(style: u32) -> ([u8; 4], [u8; 4]) {
     }
 }
 
+pub fn cursor_base_color(style: u32, kind: u32) -> [u8; 3] {
+    if style == LASER_STYLE {
+        return LASER_COLOR;
+    }
+    let [r, g, b, _] = if style != 3 && kind == 8 { FORBIDDEN_COLOR } else { style_colors(style).0 };
+    [r, g, b]
+}
+
+/// Parse an opaque RGB cursor color, returning the style default for invalid input at the caller.
+pub fn parse_cursor_color(color: &str) -> Option<[u8; 3]> {
+    let color = color.trim();
+    let hex = color.strip_prefix('#').unwrap_or(color).as_bytes();
+    let digit = |byte: u8| char::from(byte).to_digit(16).map(|d| d as u8);
+    match hex {
+        &[r, g, b] => Some([digit(r)? * 17, digit(g)? * 17, digit(b)? * 17]),
+        &[r1, r2, g1, g2, b1, b2] => {
+            let pair = |hi, lo| Some(digit(hi)? * 16 + digit(lo)?);
+            Some([pair(r1, r2)?, pair(g1, g2)?, pair(b1, b2)?])
+        }
+        _ => None,
+    }
+}
+
 fn poly(pts: &[(f32, f32)], s: f32, ox: f32, oy: f32) -> tiny_skia::Path {
     let mut pb = PathBuilder::new();
     for (i, (x, y)) in pts.iter().enumerate() {
@@ -55,8 +82,15 @@ fn poly(pts: &[(f32, f32)], s: f32, ox: f32, oy: f32) -> tiny_skia::Path {
     pb.finish().unwrap()
 }
 
-fn draw_shape(px: &mut Pixmap, kind: u32, style: u32) {
-    let (fill, stroke_c) = style_colors(style);
+fn draw_shape(px: &mut Pixmap, kind: u32, style: u32, fill_mask: bool) {
+    let (mut fill, mut stroke_c) = style_colors(style);
+    if style != 3 && kind == 8 {
+        fill = FORBIDDEN_COLOR;
+    }
+    if fill_mask {
+        fill = [255, 255, 255, fill[3]];
+        stroke_c = [0, 0, 0, stroke_c[3]];
+    }
     let s = REF_H;
     let (hx, hy) = HOTSPOT[kind as usize];
     let lw = (s * 0.065).max(1.5);
@@ -188,7 +222,7 @@ fn draw_shape(px: &mut Pixmap, kind: u32, style: u32) {
             let p = pb.finish().unwrap();
             shadow(px, &p);
             px.stroke_path(&p, &paint(stroke_c), &Stroke { width: lw * 2.4, ..stroke.clone() }, ident, None);
-            px.stroke_path(&p, &paint([220, 38, 38, 255]), &stroke, ident, None);
+            px.stroke_path(&p, &paint(fill), &stroke, ident, None);
         }
         _ => {
             // Arrow, tip at the hotspot
@@ -204,16 +238,22 @@ fn draw_shape(px: &mut Pixmap, kind: u32, style: u32) {
 pub fn build_atlas() -> (u32, u32, Vec<u8>) {
     let (w, h) = (KINDS * CELL, STYLES * CELL);
     let mut data = vec![0u8; (w * h * 4) as usize];
-    for style in 0..STYLES {
+    for row in 0..STYLES {
+        let fill_mask = row >= ATLAS_STYLES;
         for kind in 0..KINDS {
             let mut cell = Pixmap::new(CELL, CELL).unwrap();
-            draw_shape(&mut cell, kind, style);
-            // tiny-skia is premultiplied; demultiply into the straight-alpha atlas.
+            draw_shape(&mut cell, kind, row % ATLAS_STYLES, fill_mask);
             for y in 0..CELL {
                 for x in 0..CELL {
-                    let p = cell.pixel(x, y).unwrap().demultiply();
-                    let o = (((style * CELL + y) * w) + kind * CELL + x) as usize * 4;
-                    data[o..o + 4].copy_from_slice(&[p.red(), p.green(), p.blue(), p.alpha()]);
+                    let pixel = cell.pixel(x, y).unwrap();
+                    let o = (((row * CELL + y) * w) + kind * CELL + x) as usize * 4;
+                    if fill_mask {
+                        // The premultiplied red channel records fill coverage after outlining.
+                        data[o] = pixel.red();
+                    } else {
+                        let p = pixel.demultiply();
+                        data[o..o + 4].copy_from_slice(&[p.red(), p.green(), p.blue(), p.alpha()]);
+                    }
                 }
             }
         }
@@ -226,6 +266,7 @@ pub fn style_index(name: &str) -> u32 {
         "light" => 1,
         "accent" => 2,
         "dot" => 3,
+        "laser" => LASER_STYLE,
         _ => 0,
     }
 }

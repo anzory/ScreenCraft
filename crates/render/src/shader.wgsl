@@ -358,12 +358,30 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             let cs = cos(-rot);
             let sn = sin(-rot);
             rel = vec2<f32>(rel.x * cs - rel.y * sn, rel.x * sn + rel.y * cs) / sc;
-            let hot = HOTSPOTS[i32(kind)];
-            let cell = hot + rel * (REF_H / size);
-            if (cell.x >= 0.0 && cell.y >= 0.0 && cell.x < CELL && cell.y < CELL) {
-                let auv = vec2<f32>((floor(kind) * CELL + cell.x) / (9.0 * CELL), (floor(style) * CELL + cell.y) / (4.0 * CELL));
-                let s = textureSampleLevel(cursors, samp, auv, 0.0);
-                scr = over(scr, s.rgb, s.a * c_alpha);
+            if (style == 4.0) {
+                let radius = size * 0.5;
+                let distance = length(rel);
+                let laser = u.v[45].rgb;
+                let glow = (1.0 - smoothstep(radius * 0.4, radius * 1.4, distance)) * 0.45;
+                let edge = max(0.5 / sc, radius * 0.08);
+                let disc = 1.0 - smoothstep(max(0.0, radius - edge), radius + edge, distance);
+                let glint = (1.0 - smoothstep(0.0, radius * 0.55, distance)) * 0.22;
+                scr = over(scr, laser, glow * c_alpha);
+                scr = over(scr, mix(laser, vec3<f32>(1.0), glint), disc * c_alpha);
+            } else {
+                let hot = HOTSPOTS[i32(kind)];
+                let cell = hot + rel * (REF_H / size);
+                if (cell.x >= 0.0 && cell.y >= 0.0 && cell.x < CELL && cell.y < CELL) {
+                    let auv = vec2<f32>((floor(kind) * CELL + cell.x) / (9.0 * CELL), (floor(style) * CELL + cell.y) / (8.0 * CELL));
+                    let texel = textureSampleLevel(cursors, samp, auv, 0.0);
+                    var rgb = texel.rgb;
+                    if (u.v[45].w > 0.0 && texel.a > 0.0) {
+                        let coverage = textureSampleLevel(cursors, samp, auv + vec2<f32>(0.0, 0.5), 0.0).r;
+                        let fill = min(coverage / texel.a, 1.0);
+                        rgb = clamp(rgb + (u.v[45].rgb - u.v[46].rgb) * fill, vec3<f32>(0.0), vec3<f32>(1.0));
+                    }
+                    scr = over(scr, rgb, texel.a * c_alpha);
+                }
             }
         }
         col = mix(col, scr, mask);

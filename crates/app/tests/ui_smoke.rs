@@ -68,6 +68,83 @@ fn make_package(dir: &std::path::Path) -> Package {
 }
 
 #[test]
+fn laser_edits_survive_undo_reopen_and_both_export_paths() {
+    use screencraft::editor::EditorState;
+    use screencraft_core::input::{InputLog, MoveEvent};
+    use screencraft_engine::{export::{export_project_with_frame, ExportOptions}, export_project, VideoSource};
+    use screencraft_render::{build_scene, Compositor};
+
+    let Some(head) = headless() else { return };
+    let dir = std::env::temp_dir().join(format!("sc-laser-{}", uuid::Uuid::new_v4()));
+    let package = make_package(&dir);
+    let input = InputLog {
+        bounds: package.load_project().unwrap().media.bounds,
+        moves: vec![MoveEvent { t: 0., x: 160., y: 90., cursor: Default::default() }],
+        ..Default::default()
+    };
+    std::fs::write(package.dir.join("input.json"), serde_json::to_vec(&input).unwrap()).unwrap();
+    {
+        let mut editor = EditorState::open(package.clone(), &head.ctx, head.state.clone()).unwrap();
+        let old = editor.project.config.cursor.clone();
+        editor.edit(|p| {
+            p.config.cursor.style = "laser".into();
+            p.config.cursor.color = Some("#00ff00".into());
+            p.config.cursor.size = 80.;
+        });
+        editor.undo();
+        assert_eq!(editor.project.config.cursor, old);
+        editor.redo();
+        assert_eq!(editor.project.config.cursor.style, "laser");
+        editor.save_now();
+    }
+
+    let project = package.load_project().unwrap();
+    assert_eq!(project.config.cursor.color.as_deref(), Some("#00ff00"));
+    let opts = ExportOptions {
+        resolution: 180, fps: 30, audio: false, effort: Effort::Fast,
+        hardware: HwPreference::Software, threads: 2, ..Default::default()
+    };
+    let ordinary = dir.join("ordinary.mp4");
+    let guided = dir.join("cover.mp4");
+    export_project(&package, &project, &opts, &ordinary, |_| true).unwrap();
+    let (report, cover) = export_project_with_frame(&package, &project, &opts, &guided, |_| true, 15).unwrap();
+    let (w, h) = (report.width, report.height);
+    let green_pixels = |rgba: &[u8]| {
+        let mut green = 0;
+        for y in h / 2 - 12..h / 2 + 12 {
+            for x in w / 2 - 12..w / 2 + 12 {
+                let i = ((y * w + x) * 4) as usize;
+                let p = &rgba[i..i+3];
+                if p[1] > 170 && p[1].saturating_sub(p[0].max(p[2])) > 75 {
+                    green += 1;
+                }
+            }
+        }
+        green
+    };
+    {
+        let mut editor = EditorState::open(package.clone(), &head.ctx, head.state.clone()).unwrap();
+        let scene = build_scene(&project, editor.track(), 30, (w, h));
+        let mut gpu = Compositor::headless().unwrap();
+        let mut source = VideoSource::open(&package.screen_path(&project)).unwrap();
+        gpu.upload(&source.frame_at(500.).unwrap());
+        gpu.render(&scene);
+        let preview = gpu.read_rgba().unwrap();
+        assert!(green_pixels(&preview) >= 8, "missing laser in editor scene");
+        assert_eq!(green_pixels(&preview), green_pixels(&cover));
+    }
+    for path in [ordinary, guided] {
+        let mut video = VideoSource::open(&path).unwrap();
+        let pic = video.frame(15).unwrap();
+        assert_eq!((pic.width, pic.height), (w, h));
+        let mut rgba = vec![0; (w * h * 4) as usize];
+        screencraft_encode::color::i420_to_rgba(&pic, &mut rgba, 1);
+        assert!(green_pixels(&rgba) >= 8, "missing laser in {}", path.display());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn home_screen_renders() {
     let Some(mut head) = headless() else { return };
     let mut app = App::new_headless(&head.ctx, head.state.clone());
