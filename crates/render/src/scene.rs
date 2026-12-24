@@ -5,7 +5,7 @@ use crate::layout;
 use crate::overlay::{self, Geom, Layers};
 use crate::wallpapers::{parse_color, wallpaper};
 use screencraft_core::input::CursorKind;
-use screencraft_core::project::{ClickEffect, Project, Rect};
+use screencraft_core::project::{ClickEffect, CursorConfig, Project, Rect};
 use screencraft_core::track::RenderTrack;
 use std::sync::Arc;
 
@@ -27,6 +27,7 @@ pub struct CursorDraw {
     pub scale: f32,
     pub kind: u32,
     pub style: u32,
+    pub color: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -213,6 +214,11 @@ pub fn build_scene_with(p: &Project, track: &RenderTrack, i: usize, out: (u32, u
 
     let t_out_ms = i as f64 * 1000.0 / track.fps.max(1.0);
     let cfg = &p.config.cursor;
+    let cursor_size = if cfg.size.is_finite() {
+        cfg.size.clamp(CursorConfig::MIN_SIZE, CursorConfig::MAX_SIZE)
+    } else {
+        CursorConfig::default().size
+    };
     // a device's screen has corners of its own
     let corner = crate::devices::screen_radius(&st.device, st.corner_radius as f32 * s, content[3]);
 
@@ -226,12 +232,14 @@ pub fn build_scene_with(p: &Project, track: &RenderTrack, i: usize, out: (u32, u
     } else {
         Some(CursorDraw {
             pos: [cam_override.map(|c| c.mx).unwrap_or(track.mx[i]) as f32, cam_override.map(|c| c.my).unwrap_or(track.my[i]) as f32],
-            size_px: (cfg.size as f32) * points_to_px,
+            size_px: cursor_size as f32 * points_to_px,
             rotation: track.cursor_rotation.get(i).copied().unwrap_or(0.0) as f32,
             alpha: track.cursor_alpha[i] as f32,
             scale: track.cursor_scale.get(i).copied().unwrap_or(1.0) as f32,
             kind: kind_index(track.cursor_kind.get(i).copied().unwrap_or(0)),
             style: crate::cursors::style_index(&cfg.style),
+            color: cfg.color.as_deref().and_then(crate::cursors::parse_cursor_color)
+                .map(|rgb| rgb.map(|channel| f32::from(channel) / 255.0)),
         })
     };
 

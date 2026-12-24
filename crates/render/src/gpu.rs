@@ -2,7 +2,7 @@
 //! a CPU-overlay pass and a transition pass, all into one texture the editor shows and the
 //! exporter reads back.
 
-use crate::cursors::{build_atlas, CELL, HOTSPOT, KINDS, STYLES};
+use crate::cursors::{build_atlas, cursor_base_color, CELL, HOTSPOT, KINDS, STYLES};
 use crate::scene::{BackgroundKind, Scene};
 use screencraft_encode::I420;
 use std::sync::Arc;
@@ -373,6 +373,10 @@ impl Compositor {
         if let Some(c) = &scene.cursor {
             u[15] = [c.pos[0], c.pos[1], c.size_px, c.rotation];
             u[16] = [c.alpha, c.scale, c.kind as f32, c.style as f32];
+            let base = cursor_base_color(c.style, c.kind).map(|channel| f32::from(channel) / 255.0);
+            let [r, g, b] = c.color.unwrap_or(base);
+            u[45] = [r, g, b, if c.color.is_some() { 1.0 } else { 0.0 }];
+            u[46] = [base[0], base[1], base[2], 0.0];
         }
         u[17] = [scene.highlight_radius_px, scene.highlight_alpha, 0.0, 0.0];
         u[18] = scene.highlight_color;

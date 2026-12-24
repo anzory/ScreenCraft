@@ -391,6 +391,9 @@ pub struct CursorConfig {
     /// Cursor height as a fraction of the output frame height... in px at 1080p.
     pub size: f64,
     pub style: String,
+    /// Optional fill color. An unset color uses the selected style's palette.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub always_use_pointer: bool,
     pub hide_not_moving_after_ms: Option<f64>,
     pub loop_position_before_end_ms: Option<f64>,
@@ -414,6 +417,7 @@ impl Default for CursorConfig {
             hide: false,
             size: 28.0,
             style: "macos".into(),
+            color: None,
             always_use_pointer: false,
             hide_not_moving_after_ms: None,
             loop_position_before_end_ms: None,
@@ -428,6 +432,11 @@ impl Default for CursorConfig {
             highlight_opacity: 0.35,
         }
     }
+}
+
+impl CursorConfig {
+    pub const MIN_SIZE: f64 = 5.0;
+    pub const MAX_SIZE: f64 = 160.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -819,6 +828,18 @@ mod tests {
         let q: Project = serde_json::from_str(r#"{"name":"x","config":{"cursor":{"size":40}}}"#).unwrap();
         assert_eq!(q.config.cursor.size, 40.0);
         assert_eq!(q.config.styles.corner_radius, 16.0);
+    }
+
+    #[test]
+    fn cursor_color_is_optional_in_legacy_and_laser_projects() {
+        let legacy: CursorConfig = serde_json::from_str(r#"{"style":"accent","size":40}"#).unwrap();
+        assert_eq!(legacy.style, "accent");
+        assert_eq!(legacy.color, None);
+        assert!(serde_json::to_value(&legacy).unwrap().get("color").is_none());
+        let laser = CursorConfig { style: "laser".into(), color: Some("#37D9BA".into()), size: CursorConfig::MAX_SIZE, ..legacy };
+        let saved = serde_json::to_value(&laser).unwrap();
+        assert_eq!(saved["color"], "#37D9BA");
+        assert_eq!(serde_json::from_value::<CursorConfig>(saved).unwrap(), laser);
     }
 }
 

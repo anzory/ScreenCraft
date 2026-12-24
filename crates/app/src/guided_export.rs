@@ -485,6 +485,29 @@ mod tests {
     }
 
     #[test]
+    fn guided_holds_keep_the_selected_laser_and_source_visibility() {
+        let mut source = Project::from_recording("Laser", Media { duration_ms: 3000., ..Default::default() });
+        source.config.cursor.style = "laser".into();
+        source.config.cursor.color = Some("#00ff00".into());
+        source.config.cursor.size = 80.;
+        let mut input = InputLog { bounds: source.media.bounds, ..Default::default() };
+        input.moves.push(screencraft_core::input::MoveEvent {
+            t: 0., x: 960., y: 540., cursor: Default::default(),
+        });
+        for hide in [false, true] {
+            source.scene.slices[0].hide_cursor = hide;
+            let plan = prepare(&source, &variant(), 30).unwrap();
+            assert_eq!(plan.project.config.cursor, source.config.cursor);
+            let track = compute_track(&plan.project, &input, 30.);
+            let frame = screencraft_render::build_scene(&plan.project, &track, plan.cover_frame, (640, 360));
+            assert_eq!(frame.cursor.is_none(), hide);
+            if let Some(cursor) = frame.cursor {
+                assert_eq!(cursor.style, screencraft_render::cursors::style_index("laser"));
+            }
+        }
+    }
+
+    #[test]
     fn edits_keep_source_and_freeze_the_same_frame_across_localized_cards() {
         let source = Project::from_recording(
             "Source",
