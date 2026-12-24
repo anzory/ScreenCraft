@@ -1,7 +1,7 @@
 # screencraft-bench
 
-Short Windows background checks with synthetic inputs. This development utility is
-separate from ScreenCraft and its installer. It requires no Python, GUI, recording
+Short Windows background checks with synthetic inputs. The Windows package includes
+this standalone tool beside the CLI. It requires no Python, GUI, recording
 permissions, screen, microphone, camera, input hooks, GPU renderer or stream key.
 
 ## Use
@@ -21,6 +21,12 @@ folder. Exit code 0 means all requested checks passed, 1 means a measurement
 failed, and 2 means an incomplete run, invalid invocation or report error. A hard
 timeout can terminate the program without a report. Treat missing JSON as an
 incomplete run.
+
+The [MCP tools](../../mcp/README.md#background-checks-on-windows) run the same
+binary with `--events`. This flag changes stdout to newline-delimited JSON.
+Progress events carry `stage`, `completed_cases` and sampled `resources`.
+The last line contains the final result with `status`. The usual `--report` file
+format stays unchanged. MCP manages its own history independently of CLI files.
 
 - **Audio** runs the real sample clock and stream aligner with in-memory data.
   Each of four cases simulates 1–60 seconds (default 5), combining 44.1 and

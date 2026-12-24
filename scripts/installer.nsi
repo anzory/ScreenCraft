@@ -24,6 +24,9 @@ Unicode true
 !ifndef STREAM_PATH
   !define STREAM_PATH "..\target\release\screencraft-stream.exe"
 !endif
+!ifndef BENCH_PATH
+  !define BENCH_PATH "..\target\release\screencraft-bench.exe"
+!endif
 !ifndef ICON_PATH
   !define ICON_PATH "..\assets\icons\icon.ico"
 !endif
@@ -64,6 +67,7 @@ Section "ScreenCraft"
   File "/oname=screencraft-cli.exe" "${CLI_PATH}"
   File "/oname=screencraft-desktop.exe" "${DESKTOP_PATH}"
   File "/oname=screencraft-stream.exe" "${STREAM_PATH}"
+  File "/oname=screencraft-bench.exe" "${BENCH_PATH}"
   File "${CRT_PATH}\vcruntime140.dll"
   File "${CRT_PATH}\msvcp140.dll"
   !if /FileExists "${CRT_PATH}\vcruntime140_1.dll"
@@ -92,6 +96,7 @@ Section "Uninstall"
   Delete "$INSTDIR\screencraft-cli.exe"
   Delete "$INSTDIR\screencraft-desktop.exe"
   Delete "$INSTDIR\screencraft-stream.exe"
+  Delete "$INSTDIR\screencraft-bench.exe"
   Delete "$INSTDIR\vcruntime140.dll"
   Delete "$INSTDIR\vcruntime140_1.dll"
   Delete "$INSTDIR\msvcp140.dll"

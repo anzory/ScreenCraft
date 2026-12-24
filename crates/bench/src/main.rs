@@ -15,22 +15,25 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "screencraft-bench [--seconds 1..60] [--stream] [--report FILE]
+const HELP: &str = "screencraft-bench [--seconds 1..60] [--stream] [--report FILE] [--events]
   Windows background checks, synthetic inputs only. No device capture.
   --seconds N    Simulated seconds per audio case (default 5)
   --stream       Also verify the adjacent screencraft-stream.exe on loopback
   --report FILE  Additionally save the JSON result to a new file
+  --events       Write progress and final result as newline-delimited JSON
   Exit codes     0 pass, 1 check failed, 2 unavailable or invalid invocation";
 
 #[derive(Debug)]
 struct Options {
     seconds: u32,
     stream: bool,
+    events: bool,
     report: Option<PathBuf>,
 }
 
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>, String> {
     let (mut seconds, mut stream, mut report) = (None, false, None);
+    let mut events = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => return Ok(None),
@@ -43,6 +46,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>, St
                 seconds = Some(n);
             }
             Some("--stream") if !stream => stream = true,
+            Some("--events") if !events => events = true,
             Some("--report") if report.is_none() => {
                 let name = args
                     .next()
@@ -56,6 +60,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>, St
     Ok(Some(Options {
         seconds: seconds.unwrap_or(5),
         stream,
+        events,
         report,
     }))
 }
@@ -63,10 +68,24 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>, St
 #[cfg(windows)]
 fn run(opts: &Options) -> Result<Value, String> {
     let mut limits = limits::Limits::install()?;
-    let audio = audio::run(opts.seconds, &mut || limits.checkpoint())?;
-    let video = if opts.stream {
+    let mut last = None;
+    let mut checkpoint = |stage: &'static str, completed: usize| -> Result<(), String> {
         limits.checkpoint()?;
-        Some(stream::run(&mut || limits.checkpoint())?)
+        if opts.events
+            && last.is_none_or(|(s, n, t): (&str, usize, std::time::Instant)| {
+                s != stage || n != completed || t.elapsed().as_millis() >= 250
+            })
+        {
+            let progress =
+                json!({"stage":stage, "completed_cases":completed, "resources":limits.stats()?});
+            writeln!(std::io::stdout(), "{progress}").map_err(|e| e.to_string())?;
+            last = Some((stage, completed, std::time::Instant::now()));
+        }
+        Ok(())
+    };
+    let audio = audio::run(opts.seconds, &mut |n| checkpoint("audio", n))?;
+    let video = if opts.stream {
+        Some(stream::run(&mut || checkpoint("mjpeg", 4))?)
     } else {
         None
     };
@@ -95,13 +114,13 @@ fn outcome(result: Result<Value, String>) -> (u8, Value) {
 
 fn main() -> ExitCode {
     let opts = parse(std::env::args_os().skip(1));
-    let (result, file) = match opts {
+    let (result, file, events) = match opts {
         Ok(None) => {
             println!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        Ok(Some(opts)) => (run(&opts), opts.report),
-        Err(e) => (Err(e), None),
+        Ok(Some(opts)) => (run(&opts), opts.report, opts.events),
+        Err(e) => (Err(e), None, false),
     };
     let (code, report) = outcome(result);
     let text = format!("{report:#}\n");
@@ -113,7 +132,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    if std::io::stdout().write_all(text.as_bytes()).is_err() {
+    let output = if events { format!("{report}\n") } else { text };
+    if std::io::stdout().write_all(output.as_bytes()).is_err() {
         return ExitCode::from(2);
     }
     ExitCode::from(code)

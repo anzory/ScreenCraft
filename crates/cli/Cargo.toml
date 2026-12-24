@@ -10,4 +10,5 @@ rmcp = { version = "3.12.1", default-features = false, features = ["macros", "se
 schemars = "1"
 screencraft-control = { path = "../control", features = ["schemars"] }
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "io-util", "process", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }

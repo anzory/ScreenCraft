@@ -1,3 +1,5 @@
+mod bench;
+
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{
@@ -34,6 +36,7 @@ static TOOL_CATALOG: LazyLock<Vec<Tool>> = LazyLock::new(|| {
 #[derive(Clone, Default)]
 struct RecordingServer {
     last_tools: Arc<Mutex<Option<Vec<&'static str>>>>,
+    bench: bench::Manager,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -79,6 +82,14 @@ impl ControlAccess {
         }
     }
 
+    fn visible(&self, name: &str, has_bench: bool) -> bool {
+        if bench::TOOLS.contains(&name) {
+            has_bench
+        } else {
+            self.offers(name)
+        }
+    }
+
     fn require(self, name: &str) -> Result<RecordingStatus, String> {
         let offered = self.offers(name);
         match self {
@@ -115,6 +126,42 @@ struct StopParams {
 
 #[tool_router]
 impl RecordingServer {
+    /// List installed synthetic checks. No desktop app, capture devices or recording permission needed.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn list_bench_scenarios(&self) -> Result<Json<bench::Scenarios>, String> {
+        bench::scenarios().map(Json)
+    }
+
+    /// Start a bounded background check. Defaults to audio. Poll get_bench_status with the returned run_id.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn start_bench(&self, Parameters(p): Parameters<bench::Start>) -> Result<Json<bench::Status>, String> {
+        self.bench.start(p).await.map(Json)
+    }
+
+    /// Get a benchmark stage, audio case progress and the latest resource measurements.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_bench_status(&self, Parameters(p): Parameters<bench::Query>) -> Result<Json<bench::Status>, String> {
+        self.bench.status(p.run_id).await.map(Json)
+    }
+
+    /// Stop only the run started by this MCP session. Other recordings and streams are unaffected.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false))]
+    async fn stop_bench(&self, Parameters(p): Parameters<bench::ById>) -> Result<Json<bench::Status>, String> {
+        self.bench.stop(&p.run_id).await.map(Json)
+    }
+
+    /// Retrieve a completed, stopped or incomplete benchmark by run_id, including its measurements.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn get_bench_report(&self, Parameters(p): Parameters<bench::ById>) -> Result<Json<bench::Run>, String> {
+        self.bench.report(p.run_id).await.map(Json)
+    }
+
+    /// List saved benchmark summaries on this computer, newest first.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    async fn list_bench_reports(&self, Parameters(p): Parameters<bench::List>) -> Result<Json<bench::Reports>, String> {
+        bench::list(p).await.map(Json)
+    }
+
     /// Wait for the first captured frame and return its recording ID. Repeated starts share the active session.
     #[tool(annotations(
         destructive_hint = true,
@@ -300,9 +347,10 @@ impl RecordingServer {
         // Serialize observations so a slower probe cannot overwrite a newer tool set.
         let mut last_tools = self.last_tools.lock().await;
         let access = probe_control().await;
+        let has_bench = bench::available();
         let tools: Vec<_> = TOOL_CATALOG
             .iter()
-            .filter(|tool| access.offers(&tool.name))
+            .filter(|tool| access.visible(&tool.name, has_bench))
             .collect();
         let names = tools.iter().map(|tool| tool.name.as_ref()).collect();
         let changed = last_tools.as_ref().is_some_and(|last| *last != names);
@@ -335,7 +383,7 @@ impl ServerHandler for RecordingServer {
             "screencraft-cli",
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions("Control recording and export guided edits in the running ScreenCraft desktop app.".to_string())
+        .with_instructions("Control recording and export guided edits in the desktop app. Installed Windows bench checks work independently with synthetic data.".to_string())
     }
 
     async fn list_tools(
@@ -378,10 +426,12 @@ async fn serve_mcp() -> Result<(), Box<dyn std::error::Error>> {
     let server = RecordingServer::default();
     let running = server.clone().serve(rmcp::transport::stdio()).await?;
     let peer = running.peer().clone();
-    tokio::select! {
-        result = running.waiting() => { result?; }
-        _ = server.watch_tools(&peer) => {}
-    }
+    let result = tokio::select! {
+        result = running.waiting() => result,
+        _ = server.watch_tools(&peer) => unreachable!(),
+    };
+    server.bench.shutdown().await;
+    result?;
     Ok(())
 }
 
@@ -504,7 +554,7 @@ mod tests {
         assert!(router.get("take_screenshot").is_some());
         assert!(router.get("export_marker_screenshots").is_some());
         for name in screencraft_control::STREAM_TOOLS { assert!(router.get(name).is_some()); }
-        assert_eq!(router.list_all().len(), 11 + screencraft_control::STREAM_TOOLS.len());
+        assert_eq!(router.list_all().len(), 11 + screencraft_control::STREAM_TOOLS.len() + bench::TOOLS.len());
         for name in ["start_recording", "get_recording_status", "stop_recording"] {
             let tool = router.get(name).unwrap();
             let output = tool.output_schema.as_ref().unwrap();
@@ -524,6 +574,24 @@ mod tests {
             stop.input_schema["properties"]["recording_id"]["minLength"],
             1
         );
+    }
+
+    #[test]
+    fn local_checks_do_not_depend_on_desktop_permissions_or_protocol() {
+        let router = RecordingServer::tool_router();
+        let offline = ControlAccess::Unavailable("closed".into());
+        let incompatible = ControlAccess::Incompatible(99);
+        for name in bench::TOOLS {
+            let tool = router.get(name).unwrap();
+            assert!(tool.output_schema.is_some());
+            assert!(offline.visible(name, true));
+            assert!(incompatible.visible(name, true));
+            assert!(!offline.visible(name, false));
+            assert!(!offline.offers(name));
+        }
+        assert!(!offline.visible("start_stream", true));
+        assert!(!incompatible.visible("start_recording", true));
+        assert_eq!(router.get("start_bench").unwrap().input_schema["additionalProperties"], false);
     }
 
     #[test]

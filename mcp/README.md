@@ -1,6 +1,8 @@
 # Control ScreenCraft from an MCP client
 
-Open ScreenCraft, choose the capture mode (Display, Window, Area or Camera) and inputs, then select
+For [synthetic background checks on Windows](#background-checks-on-windows), start
+only the MCP server. For **recording**, open ScreenCraft, choose the capture mode
+(Display, Window, Area or Camera) and inputs, then select
 **Allow agent recording** next to **Record**. The same checkbox is available in the editor's
 **Settings**. The permission is off on a new installation and your choice is saved across restarts. Enabling it lets processes
 running as your user control the recorder in the same desktop session on Windows, or via
@@ -40,12 +42,51 @@ codex mcp add screencraft -- "$PWD/target/release/screencraft-cli" mcp
 ./target/release/screencraft
 ```
 
+## Background checks on Windows
+
+Start `screencraft-cli.exe mcp` over stdio. Keep the matching `screencraft-bench.exe`
+beside the CLI. These tools are available with ScreenCraft closed or agent
+recording disabled. No desktop permissions are needed or changed. The optional
+`audio_mjpeg` scenario also requires the adjacent `screencraft-stream.exe`.
+
+| Tool | Purpose |
+| --- | --- |
+| `list_bench_scenarios()` | Discover installed scenarios and duration limits. |
+| `start_bench(scenario?, seconds?)` | Start a synthetic check asynchronously. Save the returned `run_id`. Defaults to `audio` and 5 simulated seconds per case. |
+| `get_bench_status(run_id?)` | Poll stage, completed audio cases (0–4) and job measurements. Omit the ID for the latest run in this session or `idle`. |
+| `stop_bench(run_id)` | Stop the latest run owned by this connection. Repeating the request for the same run returns its terminal state. |
+| `get_bench_report(run_id)` | Retrieve a terminal run and its measurements. An interrupted run may have a null `report`. |
+| `list_bench_reports(limit?)` | Read summaries, newest first. Defaults to 10, range 1–50. |
+
+For example, send the following arguments to `start_bench` and poll
+`get_bench_status` with the returned ID until the state leaves `running`.
+
+```json
+{"scenario":"audio_mjpeg","seconds":10}
+```
+
+`audio` runs four simulated sample-clock checks. `audio_mjpeg` follows them
+with four test images through a private local viewer. The duration is 1–60
+simulated seconds **per audio case**. The server accepts no external destinations,
+file paths, device settings or limit overrides. The [bench](../crates/bench/README.md)
+applies idle priority, a 10% CPU cap, a 256 MiB job memory limit and a 30-second
+watchdog. Only one benchmark runs per Windows session. If the machine is busy,
+the check can pause or end as `incomplete`.
+
+Terminal states are `passed`, `failed`, `incomplete` and `stopped`. Closing the
+stdio connection cancels its active benchmark. Existing desktop recordings and
+streams continue. The CLI keeps up to 50 completed MCP runs under
+`%LOCALAPPDATA%\ScreenCraft\bench-reports`. Other clients running as the same
+Windows user may read these reports. If saving fails, `history_error` explains
+why. Retrieve the latest result before starting another run or disconnecting.
+
 ## Recording
 
 The CLI asks the running desktop app which tools its local control protocol supports.
 Apps that predate capability discovery expose the three recording tools. When the app
 is closed or agent recording is disabled, those tools stay listed and explain how
-to connect when called. An incompatible control protocol yields an empty tool list.
+to connect when called. An incompatible control protocol hides desktop commands.
+The installed background tools remain available independently.
 The CLI refreshes the list on request and sends an MCP list-change notification when
 the available tools change, including when you open or restart ScreenCraft.
 

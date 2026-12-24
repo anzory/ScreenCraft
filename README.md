@@ -188,6 +188,10 @@ to **Record** on the recorder bar, or open **Settings** in the editor. The nativ
 uses the normal recorder and shows an MCP indicator with the recording controls.
 See the [Windows, macOS and Linux setup instructions](mcp/README.md).
 
+On Windows, [background checks over MCP](mcp/README.md#background-checks-on-windows)
+work with the desktop app closed. They use synthetic audio data and optional
+loopback MJPEG. Recorder and live streaming permissions stay unchanged.
+
 Use the still camera button or **Ctrl+Shift+F8** to save a screenshot. An MCP client
 can also [save a frame at a marker or export marked frames](mcp/README.md).
 **Live…** shares the current capture with a local viewer or a configured destination,
@@ -227,6 +231,7 @@ open as they are.
 | `screencraft-engine` | The recording session (screen, audio, camera), project packages, frame / audio sources, the soundtrack mixer, and the export, GIF and compressor jobs. |
 | `screencraft-desktop` | Cooperative Win32 desktop publisher SDK and two-window sample. |
 | `screencraft-stream` | Isolated Rust live publisher with a bounded feed, local viewers and network outputs. |
+| `screencraft-bench` | Resource-limited synthetic audio and MJPEG checks for Windows, accessible via CLI and MCP. |
 | `screencraft` (`crates/app`) | The egui application, plus `screencraft-shot`, a headless screenshot tool. |
 
 Things worth knowing:

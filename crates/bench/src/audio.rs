@@ -15,7 +15,7 @@ const MAX_FRAME_ERROR: u64 = (OUT_RATE / 1000) as u64 * 3;
 
 pub(crate) fn run(
     seconds: u32,
-    checkpoint: &mut dyn FnMut() -> Result<(), String>,
+    checkpoint: &mut dyn FnMut(usize) -> Result<(), String>,
 ) -> Result<Value, String> {
     if !(1..=60).contains(&seconds) {
         return Err("audio probe duration must be between 1 and 60 seconds".into());
@@ -24,10 +24,13 @@ pub(crate) fn run(
     let mut cases = Vec::with_capacity(4);
     for rate in [44_100, 48_000] {
         for rate_offset_ppm in [-200, 200] {
-            cases.push(run_case(seconds, rate, rate_offset_ppm, checkpoint)?);
+            let completed = cases.len();
+            cases.push(run_case(seconds, rate, rate_offset_ppm, &mut || {
+                checkpoint(completed)
+            })?);
         }
     }
-    checkpoint()?;
+    checkpoint(cases.len())?;
     Ok(json!({
         "passed": cases.iter().all(|case| case["passed"] == true),
         "simulated_seconds_per_case": seconds,
@@ -116,7 +119,14 @@ mod tests {
 
     #[test]
     fn all_rate_and_drift_combinations_pass() {
-        let report = run(1, &mut || Ok(())).unwrap();
+        let mut progress = Vec::new();
+        let report = run(1, &mut |n| {
+            progress.push(n);
+            Ok(())
+        })
+        .unwrap();
+        progress.dedup();
+        assert_eq!(progress, [0, 1, 2, 3, 4]);
         assert_eq!(report["passed"], true, "{report:#}");
         let cases = report["cases"].as_array().unwrap();
         let expected = [(44_100, -200), (44_100, 200), (48_000, -200), (48_000, 200)];
@@ -133,7 +143,7 @@ mod tests {
     #[test]
     fn cancelled_during_a_case() {
         let mut calls = 0;
-        let result = run(1, &mut || {
+        let result = run(1, &mut |_| {
             calls += 1;
             if calls == 2 {
                 return Err("stopped".into());

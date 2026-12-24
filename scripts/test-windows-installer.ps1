@@ -7,7 +7,7 @@ $source = New-Item -ItemType Directory -Path "$folder\input"
 $results = New-Item -ItemType Directory -Path "$folder\results"
 Copy-Item -LiteralPath $Installer -Destination "$source\setup.exe"
 Copy-Item -LiteralPath "$PSScriptRoot\test-sandbox.ps1" -Destination $source.FullName
-@('ScreenCraft.exe', 'screencraft-cli.exe', 'screencraft-desktop.exe', 'screencraft-stream.exe') |
+@('ScreenCraft.exe', 'screencraft-cli.exe', 'screencraft-desktop.exe', 'screencraft-stream.exe', 'screencraft-bench.exe') |
     ForEach-Object { [pscustomobject]@{Name=$_; Hash=(Get-FileHash "$root\release\$_").Hash} } |
     ConvertTo-Json | Set-Content "$source\hashes.json" -Encoding UTF8
 $wsb = Join-Path $folder 'test.wsb'
