@@ -12,6 +12,7 @@ members = [
     "crates/cli",
     "crates/desktop",
     "crates/stream",
+    "crates/bench",
 ]
 
 [workspace.package]

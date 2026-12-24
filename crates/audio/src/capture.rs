@@ -40,7 +40,8 @@ pub struct AudioCapture {
 // for that swing without masking a roughly 100 ms interruption plus jitter.
 const GAP_THRESHOLD_NS: u64 = 55_000_000;
 
-struct SampleClock {
+/// Estimates the first sample's timestamp from a device frame count and callback time.
+pub struct SampleClock {
     rate: u32,
     segment: Option<ClockSegment>,
 }
@@ -60,11 +61,14 @@ fn sample_duration_ns(frames: u64, rate: u32) -> u64 {
 }
 
 impl SampleClock {
-    fn new(rate: u32) -> Self {
+    /// Creates a clock for the nominal device sample rate in frames per second.
+    pub fn new(rate: u32) -> Self {
         Self { rate: rate.max(1), segment: None }
     }
 
-    fn stamp(&mut self, frames: u64, arrival_ns: u64) -> Option<u64> {
+    /// Stamps the first frame on the callback's monotonic timebase, in nanoseconds.
+    /// Empty callbacks return `None` and leave the clock unchanged.
+    pub fn stamp(&mut self, frames: u64, arrival_ns: u64) -> Option<u64> {
         if frames == 0 {
             return None;
         }
