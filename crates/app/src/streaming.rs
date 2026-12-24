@@ -237,10 +237,14 @@ impl Publisher {
 #[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests {
     use super::*;
+    use screencraft_capture::camera::{CamFrame, CameraHub};
     use screencraft_control::StreamMode;
-    use screencraft_engine::{Package, RecordOptions, Recording};
+    use screencraft_encode::mp4read::Mp4File;
+    use screencraft_engine::{
+        AudioSource, CameraSpec, Package, RecordOptions, Recording, VideoSource,
+    };
 
-    fn synthetic(only: bool) -> (Recording, PathBuf) {
+    fn synthetic(only: bool, camera: Option<CameraSpec>) -> (Recording, PathBuf) {
         let path =
             std::env::temp_dir().join(format!("sc-live-{}.screencraft", uuid::Uuid::new_v4()));
         let opts = RecordOptions {
@@ -251,7 +255,7 @@ mod tests {
             microphone: false,
             microphone_id: None,
             output: Package::open(&path),
-            camera: None,
+            camera,
             bitrate_kbps: Some(4000),
             hardware: screencraft_encode::HwPreference::Software,
         };
@@ -270,7 +274,7 @@ mod tests {
 
     #[test]
     fn stream_only_delivers_media_without_files() {
-        let (rec, path) = synthetic(true);
+        let (rec, path) = synthetic(true, None);
         assert!(rec.stream_only());
         let feed = rec.subscribe_live();
         let first = feed.frames.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -290,7 +294,27 @@ mod tests {
     fn real_publisher_stops_without_interrupting_a_recording() {
         let executable = runtime().unwrap();
         for only in [false, true] {
-            let (rec, path) = synthetic(only);
+            let (camera, _camera_feed) = if only {
+                (None, None)
+            } else {
+                let hub = CameraHub::new();
+                let feed_hub = hub.clone();
+                let (stop, stopped) = mpsc::channel::<()>();
+                std::thread::spawn(move || {
+                    while let Err(mpsc::RecvTimeoutError::Timeout) =
+                        stopped.recv_timeout(Duration::from_millis(33))
+                    {
+                        feed_hub.publish(CamFrame {
+                            width: 64,
+                            height: 64,
+                            rgb: [200, 80, 40].repeat(64 * 64),
+                            at: Instant::now(),
+                        });
+                    }
+                });
+                (Some(CameraSpec { id: None, hub }), Some(stop))
+            };
+            let (rec, path) = synthetic(only, camera);
             let mode = if only {
                 StreamMode::Webrtc
             } else {
@@ -339,6 +363,28 @@ mod tests {
                 let done = rec.stop().unwrap();
                 assert!(done.frames > 5);
                 assert!(done.package.screen_path(&done.project).is_file());
+
+                let (mut project, mut revision) = done.package.load_for_edit().unwrap();
+                assert_eq!(project.media.camera.as_deref(), Some("camera.mp4"));
+                {
+                    let mut camera = VideoSource::open(&path.join("camera.mp4")).unwrap();
+                    assert!(camera.frame_count > 1);
+                    let last = camera.frame_count - 1;
+                    let (index, frame) = camera.frame_with_index(last).unwrap();
+                    assert_eq!(index, last);
+                    assert_eq!((frame.width, frame.height), (64, 64));
+                    let screen = Mp4File::open(&done.package.screen_path(&project)).unwrap();
+                    let track = project.media.system_track.unwrap() as usize;
+                    let mut audio = AudioSource::open(Arc::new(screen), track).unwrap();
+                    let samples = audio.read(0., 12_000).unwrap();
+                    assert!(samples.iter().any(|sample| sample.abs() > 0.1));
+                }
+                project.config.cursor.style = "laser".into();
+                project.config.cursor.color = Some("#37D9BA".into());
+                done.package.save_revision(&project, &mut revision).unwrap();
+                let (reopened, _) = done.package.load_for_edit().unwrap();
+                assert_eq!(reopened.media, project.media);
+                assert_eq!(reopened.config.cursor, project.config.cursor);
                 std::fs::remove_dir_all(path).unwrap();
             }
         }

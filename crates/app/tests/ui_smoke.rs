@@ -95,7 +95,7 @@ fn laser_edits_survive_undo_reopen_and_both_export_paths() {
         assert_eq!(editor.project.config.cursor, old);
         editor.redo();
         assert_eq!(editor.project.config.cursor.style, "laser");
-        editor.save_now();
+        assert!(editor.save_now());
     }
 
     let project = package.load_project().unwrap();

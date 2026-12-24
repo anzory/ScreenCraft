@@ -71,6 +71,40 @@ fn unsupported_documents_are_not_silently_downgraded() {
 }
 
 #[test]
+fn laser_cursor_settings_survive_guarded_edits() {
+    let package = &Fixture::new().0;
+    let path = package.project_path();
+    let mut project = example();
+    project.config.cursor.style = "laser".into();
+    project.config.cursor.size = 24.;
+    project.config.cursor.color = Some("#37D9BA".into());
+    package.save_project(&project).unwrap();
+
+    let (mut edited, mut revision) = package.load_for_edit().unwrap();
+    assert_eq!(edited.config.cursor, project.config.cursor);
+    edited.config.cursor.size = 46.;
+    edited.config.cursor.color = Some("#F28A26".into());
+    package.save_revision(&edited, &mut revision).unwrap();
+
+    let (mut reopened, mut revision) = package.load_for_edit().unwrap();
+    assert_eq!(reopened.config.cursor, edited.config.cursor);
+    reopened.name = "laser demo".into();
+    package.save_revision(&reopened, &mut revision).unwrap();
+    assert_eq!(package.load_for_edit().unwrap().0, reopened);
+
+    let mut external: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    external["config"]["cursor"]["futureGlow"] = json!({"radius": 12});
+    let external_bytes = serde_json::to_vec_pretty(&external).unwrap();
+    fs::write(&path, &external_bytes).unwrap();
+
+    reopened.config.cursor.size = 60.;
+    assert!(package.save_revision(&reopened, &mut revision).is_err());
+    assert_eq!(fs::read(&path).unwrap(), external_bytes);
+    let error = package.load_for_edit().err().unwrap();
+    assert!(error.contains("futureGlow"), "{error}");
+}
+
+#[test]
 fn stale_or_deleted_project_is_not_replaced() {
     let package = &Fixture::new().0;
     package.save_project(&example()).unwrap();
