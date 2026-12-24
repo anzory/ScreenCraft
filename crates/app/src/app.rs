@@ -117,28 +117,42 @@ impl App {
         if self.editors.iter().any(|e| e.ed.package.dir == dir) {
             return;
         }
-        match EditorState::open(Package::open(dir), ctx, self.render_state.clone()) {
-            Ok(mut ed) => {
-                if let Some(i) = self.fresh.iter().position(|d| *d == ed.package.dir) {
-                    self.fresh.remove(i);
-                    if ed.project.media.camera_only {
-                        // a talking-head video opens with its pauses already switched off (they
-                        // stay on the timeline, greyed out, to adjust or turn back on)
-                        if ed.project.scene.slices.iter().all(|s| !s.disabled) {
-                            let _ = ed.auto_jump_cuts(Default::default());
-                            ed.save_now();
-                        }
-                    } else if ed.project.scene.zooms.is_empty() {
-                        ed.auto_zoom();
-                        ed.save_now();
-                    }
-                }
-                self.next_editor += 1;
-                let title = ed.project.name.clone();
-                self.editors.push(EditorWin { id: ViewportId::from_hash_of(("editor", self.next_editor)), ed: Box::new(ed), title });
-            }
-            Err(e) => self.rec.show_error(e),
+        match self.prepare_editor(ctx, dir) {
+            Ok(editor) => self.editors.push(editor),
+            Err(error) => self.rec.show_error(error),
         }
+    }
+
+    fn prepare_editor(&mut self, ctx: &egui::Context, dir: std::path::PathBuf) -> Result<EditorWin, String> {
+        let mut ed = EditorState::open(Package::open(dir), ctx, self.render_state.clone())?;
+        if let Some(i) = self.fresh.iter().position(|d| *d == ed.package.dir) {
+            self.fresh.remove(i);
+            if ed.project.media.camera_only {
+                // a talking-head video opens with its pauses already switched off (they
+                // stay on the timeline, greyed out, to adjust or turn back on)
+                if ed.project.scene.slices.iter().all(|s| !s.disabled) {
+                    let _ = ed.auto_jump_cuts(Default::default());
+                }
+            } else if ed.project.scene.zooms.is_empty() {
+                ed.auto_zoom();
+            }
+            if ed.dirty {
+                ed.save_now();
+            }
+        }
+        self.next_editor += 1;
+        let title = ed.project.name.clone();
+        Ok(EditorWin { id: ViewportId::from_hash_of(("editor", self.next_editor)), ed: Box::new(ed), title })
+    }
+
+    fn save_before_quit(&mut self, ctx: &egui::Context) -> bool {
+        for window in &mut self.editors {
+            if window.ed.dirty && !window.ed.save_now() {
+                ctx.request_repaint_of(window.id);
+                return false;
+            }
+        }
+        true
     }
 
     /// Show the compact recording bar as if a recording were running (screenshots only).
@@ -665,7 +679,7 @@ impl App {
             Action::KeepRecording => self.rec.phase = Phase::Recording,
             Action::Discard => self.finish_recording(ctx, true),
             Action::Quit => {
-                if !matches!(self.rec.phase, Phase::Recording | Phase::Countdown | Phase::Confirm) {
+                if !matches!(self.rec.phase, Phase::Recording | Phase::Countdown | Phase::Confirm) && self.save_before_quit(ctx) {
                     self.quit = true;
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
@@ -788,6 +802,9 @@ impl eframe::App for App {
                 self.finish_recording(ctx, false);
             }
         }
+        if !self.quit && ctx.input(|i| i.viewport().close_requested()) && !self.save_before_quit(ctx) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
         self.pump_events(ctx);
         self.pump_stream(ctx);
         self.rec.streaming = self.streams.status.state == "live";
@@ -802,7 +819,9 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         for e in &mut self.editors {
             e.ed.pause();
-            e.ed.save_now();
+            if e.ed.dirty && !e.ed.save_now() {
+                eprintln!("{}", e.ed.error.as_deref().unwrap_or("Could not save project."));
+            }
         }
         self.prefs.save();
     }
@@ -899,29 +918,37 @@ impl App {
             if let Some(ans) = self.editors[i].ed.close_answer.take() {
                 use crate::editor::{Answer, CloseIntent};
                 let intent = self.editors[i].ed.close_prompt.take();
-                match ans {
-                    Answer::Cancel => {}
-                    Answer::Save | Answer::Discard => {
-                        if ans == Answer::Save {
-                            self.editors[i].ed.save_now();
-                        } else {
-                            self.editors[i].ed.dirty = false;
+                let proceed = match ans {
+                    Answer::Cancel => false,
+                    Answer::Discard => true,
+                    Answer::Save => self.editors[i].ed.save_now(),
+                };
+                if proceed {
+                    match intent {
+                        Some(CloseIntent::Window) => close = true,
+                        Some(CloseIntent::Open(dir)) => {
+                            self.editors[i].ed.close_after_open = Some(dir.clone());
+                            open_requests.push(dir);
                         }
-                        match intent {
-                            Some(CloseIntent::Window) => close = true,
-                            Some(CloseIntent::Open(p)) => {
-                                self.editors[i].ed.close_after_open = true;
-                                open_requests.push(p);
+                        None => {}
+                    }
+                } else {
+                    if let Some(CloseIntent::Open(dir)) = intent {
+                        for window in &mut self.editors {
+                            if window.ed.close_after_open.as_ref() == Some(&dir) {
+                                window.ed.close_after_open = None;
                             }
-                            None => {}
                         }
+                    }
+                    if ans == Answer::Save {
+                        close = false;
+                        ctx.request_repaint_of(id);
                     }
                 }
             }
             if close {
                 let mut w = self.editors.remove(i);
                 w.ed.pause();
-                w.ed.save_now();
             } else {
                 i += 1;
             }
@@ -940,14 +967,29 @@ impl App {
             if self.editors.iter().any(|e| e.ed.package.dir == dir) {
                 continue;
             }
-            if let Some(e) = self.editors.iter_mut().find(|e| e.ed.dirty && !e.ed.close_after_open) {
+            if let Some(e) = self.editors.iter_mut().find(|e| e.ed.dirty && e.ed.close_after_open.as_ref() != Some(&dir)) {
                 e.ed.close_prompt = Some(crate::editor::CloseIntent::Open(dir));
                 continue;
             }
-            for mut w in self.editors.drain(..) {
-                w.ed.pause();
+            match self.prepare_editor(&ctx, dir) {
+                Ok(editor) => {
+                    for mut w in self.editors.drain(..) {
+                        w.ed.pause();
+                    }
+                    self.editors.push(editor);
+                }
+                Err(error) => {
+                    for window in &mut self.editors {
+                        window.ed.close_after_open = None;
+                    }
+                    if let Some(window) = self.editors.last_mut() {
+                        window.ed.error = Some(error);
+                        ctx.request_repaint_of(window.id);
+                    } else {
+                        self.rec.show_error(error);
+                    }
+                }
             }
-            self.open_package(&ctx, dir);
         }
 
         // area picker + frame outline

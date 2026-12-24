@@ -383,6 +383,11 @@ fn strip_ext(p: &Path) -> PathBuf {
 }
 
 fn launch(st: &mut EditorState, ctx: &egui::Context, path: PathBuf) {
+    if !st.save_now() {
+        st.export.open = false;
+        ctx.request_repaint();
+        return;
+    }
     let ex = &st.export;
     let (w, h) = screencraft_render::output_size(&st.project, ex.resolution);
     let format = ex.format;
@@ -408,7 +413,6 @@ fn launch(st: &mut EditorState, ctx: &egui::Context, path: PathBuf) {
         threads: 0,
     };
     let resolution = ex.resolution;
-    st.save_now();
     st.pause();
     let package = st.package.clone();
     let progress = Arc::new(AtomicU32::new(0));
