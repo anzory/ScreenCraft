@@ -16,13 +16,14 @@ pub enum Outcome {
 pub struct Picker {
     display: Option<DisplayInfo>,
     drag: Option<(Pos2, Pos2)>,
+    had_focus: bool,
     /// Width / height the drawn area must keep (9:16 for a vertical video).
     ratio: Option<f32>,
 }
 
 impl Picker {
     pub fn new(display: Option<DisplayInfo>, ratio: Option<f32>) -> Self {
-        Self { display, drag: None, ratio }
+        Self { display, drag: None, ratio, had_focus: false }
     }
 
     pub fn display_id(&self) -> Option<u32> {
@@ -40,10 +41,12 @@ impl Picker {
             .with_resizable(false)
             .with_has_shadow(false)
             .with_taskbar(false)
+            .with_active(true)
             .with_always_on_top();
         let mut out = Outcome::Pending;
         let mut origin = (x, y);
         let drag = &mut self.drag;
+        let had_focus = &mut self.had_focus;
         let ratio = self.ratio;
         ctx.show_viewport_immediate(ViewportId::from_hash_of("area-picker"), builder, |ui, _| {
             let ctx = ui.ctx().clone();
@@ -53,7 +56,7 @@ impl Picker {
             if let Some(inner) = ctx.input(|i| i.viewport().inner_rect) {
                 origin = (inner.min.x, inner.min.y);
             }
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(ui, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
                 let resp = ui.allocate_rect(full, egui::Sense::click_and_drag());
                 let painter = ui.painter();
                 if resp.drag_started() {
@@ -109,14 +112,23 @@ impl Picker {
                         painter.rect_filled(full, 0.0, dim);
                     }
                 }
-                // hint
-                let msg = if ratio.is_some() { "Drag to select a vertical (9:16) area · Esc to cancel" } else { "Drag to select the area to record · Esc to cancel" };
-                let tw = kit::text_width(ui, msg, 12.0) + 28.0;
+                let msg = if ratio.is_some() { "Drag to select a vertical (9:16) area" } else { "Drag to select the area to record" };
+                let tw = (kit::text_width(ui, msg, 12.0) + 132.0).min(full.width());
                 let hr = Rect::from_min_size(Pos2::new(full.center().x - tw / 2.0, full.min.y + 24.0), Vec2::new(tw, 34.0));
                 painter.rect_filled(hr, CornerRadius::same(8), PANEL);
                 painter.rect_stroke(hr, CornerRadius::same(8), Stroke::new(1.0, LINE_2), StrokeKind::Inside);
                 painter.rect_filled(Rect::from_min_size(hr.min, Vec2::new(3.0, hr.height())), CornerRadius { nw: 8, sw: 8, ne: 0, se: 0 }, ACCENT);
-                painter.text(hr.center(), Align2::CENTER_CENTER, msg, kit::font(12.0), TEXT);
+                let cancel = Rect::from_min_size(hr.right_top() + Vec2::new(-104., 3.), Vec2::new(100., 28.));
+                let label = kit::fit_text(ui, msg, 12., (tw - 128.).max(0.));
+                painter.text(hr.left_center() + Vec2::new(14., 0.), Align2::LEFT_CENTER, label, kit::font(12.), TEXT);
+                let button = ui.interact(cancel, ui.id().with("area-cancel"), egui::Sense::click());
+                button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Cancel"));
+                painter.rect_filled(cancel, 6., if button.hovered() { ACCENT } else { RAISE });
+                painter.text(cancel.center(), Align2::CENTER_CENTER, "Cancel  ·  Esc", kit::font(12.), Color32::WHITE);
+                if button.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    out = Outcome::Cancelled;
+                    return;
+                }
                 if resp.drag_stopped() {
                     if let Some((a, b)) = drag.take() {
                         let sel = Rect::from_two_pos(a, b);
@@ -126,11 +138,58 @@ impl Picker {
                     }
                 }
             });
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested()) {
+            if ctx.input(|i| cancel_requested(i, had_focus)) {
                 out = Outcome::Cancelled;
             }
         });
         out
+    }
+}
+
+fn cancel_requested(input: &egui::InputState, had_focus: &mut bool) -> bool {
+    // A newly created window can spend a frame waiting for activation.
+    let lost_focus = *had_focus && input.viewport().focused == Some(false);
+    *had_focus |= input.viewport().focused == Some(true);
+    lost_focus || input.key_pressed(egui::Key::Escape) || input.viewport().close_requested()
+        || input.pointer.secondary_clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cancelled(had_focus: &mut bool, focused: bool, events: Vec<egui::Event>) -> bool {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput { events, focused, ..Default::default() };
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().focused = Some(focused);
+        let mut result = false;
+        ctx.run_ui(input, |ui| {
+            result = ui.input(|i| cancel_requested(i, had_focus));
+        }).textures_delta.clear();
+        result
+    }
+
+    #[test]
+    fn activation_delay_is_allowed_but_switching_away_dismisses_picker() {
+        let mut seen = false;
+        assert!(!cancelled(&mut seen, false, vec![]));
+        assert!(!cancelled(&mut seen, true, vec![]));
+        assert!(cancelled(&mut seen, false, vec![]));
+    }
+
+    #[test]
+    fn escape_and_secondary_click_cancel_without_a_selection() {
+        let mut seen = false;
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(cancelled(&mut seen, true, vec![escape]));
+        let click = |pressed| egui::Event::PointerButton {
+            pos: Pos2::new(40., 40.), button: egui::PointerButton::Secondary,
+            pressed, modifiers: egui::Modifiers::NONE,
+        };
+        assert!(cancelled(&mut seen, true, vec![click(true), click(false)]));
     }
 }
 
@@ -151,6 +210,7 @@ pub fn draw_frame(ctx: &egui::Context, rect: PRect, style: &'static str, display
         .with_resizable(false)
         .with_has_shadow(false)
         .with_taskbar(false)
+        .with_active(false)
         .with_mouse_passthrough(true)
         .with_always_on_top();
     ctx.show_viewport_immediate(ViewportId::from_hash_of(("frame", style)), builder, |ui, _| {

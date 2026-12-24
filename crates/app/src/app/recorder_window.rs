@@ -12,6 +12,10 @@ pub fn recorder_viewport() -> egui::ViewportBuilder {
         .with_inner_size(INITIAL)
         .with_min_inner_size(MIN)
         .with_decorations(true)
+        // eframe configures one shared wgpu painter from the ROOT viewport.
+        // The recorder paints its own opaque background, but the full-screen
+        // area picker and click-through outlines require an alpha backbuffer.
+        .with_transparent(true)
         .with_resizable(true)
 }
 
@@ -280,6 +284,14 @@ impl RecorderWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_recorder_keeps_alpha_for_child_overlays() {
+        let root = recorder_viewport();
+        assert_eq!(root.transparent, Some(true));
+        assert_eq!(root.decorations, Some(true));
+        assert_eq!(root.resizable, Some(true));
+    }
 
     #[test]
     fn native_frame_and_work_area_survive_dpi_and_detached_displays() {

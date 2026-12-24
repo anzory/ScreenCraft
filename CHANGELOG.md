@@ -7,6 +7,9 @@
   work area and DPI into account.
 - Switch between the full window and a compact panel during manual recording.
   MCP recordings keep their visible indicator and stop controls.
+- Restore transparency for the area picker and outlines with the native recorder window.
+  Cancel with **Esc**, right-click, **Cancel** or by switching windows. A cancelled
+  area no longer falls back to full-display capture.
 
 ## 0.5.0-rc.2
 

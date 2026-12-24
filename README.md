@@ -68,6 +68,9 @@ Cursor and camera-motion settings:
   inputs, output quality and projects. Use **Back** or **Esc** to leave a picker.
   ScreenCraft remembers the window position and size. On Windows it checks the monitor's
   work area when restoring the window so the title bar stays accessible.
+- In **Area**, drag to select a rectangle. Press **Esc**, right-click or choose **Cancel**
+  to dismiss the picker. Switching to another window also cancels the drag. After selection,
+  press **Esc** in the idle recorder to clear the rectangle. Choose a new area before recording.
 - **Stay on top** pins the recorder. **Compact** switches to a draggable panel during
   manual recording. Use the window icon beside the timer to expand or collapse it
   without interrupting capture. The **Stop** button saves the recording.

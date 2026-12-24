@@ -344,8 +344,10 @@ impl App {
             self.rec.show_error("Choose a window to record (click Window).");
             return Err("Choose a window to record in ScreenCraft");
         }
-        if self.rec.mode == Mode::Area && self.rec.area.is_none() {
-            self.pick_area(ctx);
+        if self.rec.mode == Mode::Area && (self.rec.area.is_none() || self.area_picker.is_some()) {
+            if !from_mcp && self.area_picker.is_none() {
+                self.pick_area(ctx);
+            }
             return Err("Choose an area to record in ScreenCraft");
         }
         self.rec.close_menu();
@@ -420,6 +422,14 @@ impl App {
         let d = displays.iter().find(|d| Some(d.id) == self.rec.display).or(displays.first()).cloned();
         self.area_picker = Some(crate::area::Picker::new(d, self.prefs.vertical.then_some(9.0 / 16.0)));
         ctx.request_repaint();
+    }
+
+    fn cancel_area(&mut self, ctx: &egui::Context) {
+        self.area_picker = None;
+        // Never silently broaden a cancelled selection to the entire display.
+        self.rec.area = None;
+        // A child rendered this frame is removed on the next root pass.
+        ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     fn pump_events(&mut self, ctx: &egui::Context) {
@@ -757,7 +767,10 @@ impl eframe::App for App {
             }
         }
         let close = ctx.input(|i| i.viewport().close_requested());
-        if close && self.rec.phase != Phase::Idle {
+        if close && self.rec.phase == Phase::Idle && self.area_picker.is_some() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.cancel_area(ctx);
+        } else if close && self.rec.phase != Phase::Idle {
             // Never drop an in-flight capture or abandon the encoder on Alt+F4.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.finish_recording(ctx, false);
@@ -820,8 +833,14 @@ impl App {
             }
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        if self.rec.phase == Phase::Idle && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.rec.menu.is_some() {
-            self.rec.close_menu();
+        if self.rec.phase == Phase::Idle && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.rec.menu.is_some() {
+                self.rec.close_menu();
+            } else if self.rec.mode == Mode::Area {
+                // The recorder can retain focus while the picker opens. The
+                // click-through outline after a drag never owns keyboard focus.
+                self.cancel_area(&ctx);
+            }
         }
         let can_cancel = self.rec.phase == Phase::Countdown || (self.rec.phase == Phase::Starting && self.rec.started_by_mcp);
         if can_cancel && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -975,11 +994,7 @@ impl App {
                     self.rec.mode = Mode::Area;
                     self.rec.display = p.display_id().or(self.rec.display);
                 }
-                crate::area::Outcome::Cancelled => {
-                    if self.rec.area.is_none() {
-                        self.rec.mode = Mode::Display;
-                    }
-                }
+                crate::area::Outcome::Cancelled => self.cancel_area(&ctx),
             }
         }
         let outline: Option<(PRect, &'static str)> = match (self.rec.phase, self.rec.mode, self.rec.area, &self.hover_window) {
