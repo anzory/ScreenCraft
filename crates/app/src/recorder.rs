@@ -545,7 +545,7 @@ impl Recorder {
 
     /// Desired size for transient panels and headless rendering. Normal windows are user-sized.
     pub fn window_size(&self, screen_w: f32, camera: bool) -> Vec2 {
-        if self.mcp_indicator() {
+        if self.agent_panel() {
             let height = if matches!(self.phase, Phase::Countdown | Phase::Starting) {
                 MCP_ANNOUNCEMENT_H
             } else {
@@ -561,6 +561,12 @@ impl Recorder {
             Phase::Recording | Phase::Finishing => Vec2::new(screen_w.clamp(400., if camera { 580. } else { 530. }), 60.0),
             Phase::Confirm => Vec2::new(screen_w.clamp(400., 440.), 60.0),
         }
+    }
+
+    // An agent stream attached to a manual recording needs attribution and
+    // a stop control, but revoking it must not end the user's own recording.
+    pub(crate) fn agent_panel(&self) -> bool {
+        self.mcp_indicator() || (self.agent_stream && matches!(self.phase, Phase::Recording | Phase::Confirm))
     }
 
     pub fn mcp_indicator(&self) -> bool {
@@ -759,7 +765,7 @@ impl Recorder {
     /// Draw the whole window content. `ui` is the root ui of the bar window.
     pub fn show(&mut self, ui: &mut egui::Ui, prefs: &mut Prefs) -> Action {
         self.mcp_banner_drawn = false;
-        if self.mcp_indicator() {
+        if self.agent_panel() {
             return self.draw_mcp_panel(ui);
         }
         let full = ui.max_rect();
@@ -978,13 +984,13 @@ impl Recorder {
             && ui.input(|i| i.viewport().visible() != Some(false));
         ui.painter().with_clip_rect(title_clip).galley(pos, galley, Color32::WHITE);
         ui.ctx().request_repaint_after(Duration::from_millis(50));
-        if !self.mcp_banner_drawn && matches!(self.phase, Phase::Recording | Phase::Confirm) {
+        if self.mcp_indicator() && !self.mcp_banner_drawn && matches!(self.phase, Phase::Recording | Phase::Confirm) {
             return Action::Stop;
         }
         action
     }
 
-    fn choose_mode(&mut self, m: Mode, left: f32, prefs: &mut Prefs) -> Action {
+    pub(crate) fn choose_mode(&mut self, m: Mode, left: f32, prefs: &mut Prefs) -> Action {
         self.close_menu();
         // Keep the current source, including private desktop consent, until confirmation.
         if m == Mode::Window { return Action::ChooseWindow; }
@@ -1282,6 +1288,28 @@ fn agent_checkbox(ui: &mut egui::Ui, rect: Rect, mut allowed: bool) -> Option<Ac
 #[cfg(test)]
 mod mcp_indicator_tests {
     use super::*;
+
+    #[test]
+    fn tray_attached_agent_stream_shows_indicator_without_taking_recording_ownership() {
+        let ctx = egui::Context::default();
+        let mut prefs = Prefs::default();
+        let mut rec = Recorder::new(&ctx, &prefs);
+        rec.agent_stream = true;
+        rec.agent_recording_allowed = true;
+        for phase in [Phase::Recording, Phase::Confirm] {
+            rec.phase = phase;
+            assert!(rec.agent_panel() && !rec.mcp_indicator());
+            let size = rec.window_size(800., false);
+            let mut out = ctx.run_ui(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ui| { let _ = rec.show(ui, &mut prefs); });
+            out.textures_delta.clear();
+            assert!(rec.mcp_banner_drawn);
+        }
+        rec.agent_stream = false;
+        assert!(!rec.agent_panel());
+    }
 
     #[test]
     fn agent_attribution_is_visible_in_each_phase() {

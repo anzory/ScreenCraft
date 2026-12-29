@@ -37,7 +37,7 @@ impl Mode {
     }
 
     fn current(rec: &Recorder, prefs: &Prefs, available: f32) -> Self {
-        if rec.mcp_indicator() {
+        if rec.agent_panel() {
             Self::Agent(rec.window_size(available, prefs.camera))
         } else if rec.phase == Phase::Idle && rec.parked {
             Self::Parked
@@ -165,7 +165,7 @@ impl RecorderWindow {
         let was_normal = self.mode == Some(Mode::Normal);
         let saved = prefs.recorder_window;
         let restoring = !was_normal
-            && !rec.mcp_indicator()
+            && !rec.agent_panel()
             && if rec.phase == Phase::Idle {
                 !rec.parked
             } else {
@@ -187,7 +187,7 @@ impl RecorderWindow {
             .or_else(|| monitor.map(|size| Rect::from_min_size(Pos2::ZERO, size)));
         let mode = Mode::current(rec, prefs, work.map_or(504., |r| r.width()));
         let entering = self.mode != Some(mode);
-        let level = mode.level(prefs.recorder_always_on_top);
+        let level = mode.level(prefs.recorder_always_on_top || rec.streaming || rec.agent_stream);
         if self.level != Some(level) {
             ctx.send_viewport_cmd(Cmd::WindowLevel(level));
             self.level = Some(level);

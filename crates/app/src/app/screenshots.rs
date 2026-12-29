@@ -179,6 +179,9 @@ impl App {
         {
             return Err("Another screenshot or preview is running".into());
         }
+        if self.camera_suspended() {
+            return Err("Show the recorder before taking a camera screenshot".into());
+        }
         if cursor && self.rec.mode.is_private() {
             return Err("The local cursor is not part of a private desktop".into());
         }

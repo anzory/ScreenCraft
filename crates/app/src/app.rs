@@ -35,6 +35,8 @@ fn set_transparent_window_background(handle: std::num::NonZeroIsize) {
 #[cfg(windows)]
 mod private_desktop;
 mod recorder_window;
+#[cfg(windows)]
+pub(crate) mod tray;
 mod window_picker;
 pub use recorder_window::recorder_viewport;
 mod screenshots;
@@ -76,6 +78,8 @@ pub struct App {
     /// Without a window (screenshots and tests): the editor draws inline.
     headless: bool,
     recorder_window: recorder_window::RecorderWindow,
+    #[cfg(windows)]
+    tray: tray::Desktop,
     window_picker: Option<window_picker::Picker>,
     pending_windows: Vec<Command>,
     area_picker: Option<crate::area::Picker>,
@@ -98,22 +102,39 @@ struct Shot {
     requested: bool,
 }
 
+#[cfg(not(windows))]
 impl App {
+    fn tray_hidden(&self) -> bool { false }
+    fn background_capture(&self) -> bool { false }
+    fn close_to_tray(&mut self, _: &egui::Context) -> bool { false }
+    fn indicator_visible(&self,ctx:&egui::Context) -> bool {
+        ctx.input(|i| i.viewport().visible() != Some(false))
+    }
+}
+
+impl App {
+    #[cfg(not(windows))]
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::new_native(cc, true, true)
+    }
+
+    fn new_native(cc: &eframe::CreationContext<'_>, primary: bool, interactive: bool) -> Self {
         crate::theme::install(&cc.egui_ctx);
         let render_state = cc.wgpu_render_state.clone().expect("the wgpu renderer is required");
-        let mut app = Self::build(&cc.egui_ctx, render_state, true);
-        if app.rec.agent_recording_allowed {
+        let mut app = Self::build(&cc.egui_ctx, render_state, primary, interactive);
+        if primary && app.rec.agent_recording_allowed {
             app.open_control(&cc.egui_ctx);
         }
-        crate::updates::startup_check(cc.egui_ctx.clone());
+        if primary && interactive {
+            crate::updates::startup_check(cc.egui_ctx.clone());
+        }
         app.show_permissions = cfg!(target_os = "macos") && !app.rec.permissions.screen;
         app
     }
 
     /// Without a window or global shortcuts: for the screenshot tool and tests.
     pub fn new_headless(ctx: &egui::Context, render_state: eframe::egui_wgpu::RenderState) -> Self {
-        let mut a = Self::build(ctx, render_state, false);
+        let mut a = Self::build(ctx, render_state, false, true);
         a.headless = true;
         a
     }
@@ -151,7 +172,16 @@ impl App {
         Ok(EditorWin { id: ViewportId::from_hash_of(("editor", self.next_editor)), ed: Box::new(ed), title })
     }
 
+    fn export_busy(&self) -> bool {
+        self.editors.iter().any(|w| w.ed.export.busy())
+            || self.guided_export.as_ref().is_some_and(|job| !job.is_finished())
+    }
+
     fn save_before_quit(&mut self, ctx: &egui::Context) -> bool {
+        if self.export_busy() {
+            self.rec.show_error("Wait for the export to finish before quitting.");
+            return false;
+        }
         for window in &mut self.editors {
             if window.ed.dirty && !window.ed.save_now() {
                 ctx.request_repaint_of(window.id);
@@ -204,7 +234,7 @@ impl App {
         }
     }
 
-    fn build(ctx: &egui::Context, render_state: eframe::egui_wgpu::RenderState, hotkeys: bool) -> Self {
+    fn build(ctx: &egui::Context, render_state: eframe::egui_wgpu::RenderState, hotkeys: bool, developer_hooks: bool) -> Self {
         let mut prefs = Prefs::load();
         if prefs.stream_profiles.is_empty() { prefs.stream_profiles.push(Default::default()); }
         let (mgr, id) = match if hotkeys { GlobalHotKeyManager::new() } else { Err(global_hotkey::Error::AlreadyRegistered(HotKey::new(None, Code::KeyA))) } {
@@ -246,10 +276,12 @@ impl App {
             hotkey_id: id,
             shot_key,
             shot_job: None,
-            autorecord: std::env::var("SCREENCRAFT_AUTORECORD").ok().and_then(|v| v.parse().ok()),
+            autorecord: developer_hooks.then(|| std::env::var("SCREENCRAFT_AUTORECORD").ok()).flatten().and_then(|v| v.parse().ok()),
             autorecord_started: false,
             headless: false,
             recorder_window: Default::default(),
+            #[cfg(windows)]
+            tray: Default::default(),
             window_picker: None,
             pending_windows: Vec::new(),
             area_picker: None,
@@ -260,13 +292,14 @@ impl App {
             fresh: Vec::new(),
             discard_after_stop: false,
             native_window: None,
-            shot: std::env::var_os("SCREENCRAFT_SHOT").map(|p| Shot {
+            shot: developer_hooks.then(|| std::env::var_os("SCREENCRAFT_SHOT")).flatten().map(|p| Shot {
                 path: p.into(),
                 after_frames: std::env::var("SCREENCRAFT_SHOT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(40),
                 frame: 0,
                 requested: false,
             }),
         };
+        if !developer_hooks { return app; }
         if let Some(dir) = std::env::var_os("SCREENCRAFT_OPEN") {
             app.open_package(ctx, dir.into());
             if let Ok(ms) = std::env::var("SCREENCRAFT_SEEK").unwrap_or_default().parse::<f64>() {
@@ -327,13 +360,13 @@ impl App {
             self.show_permissions = true;
             return Err("Grant screen recording permission in ScreenCraft");
         }
-        if from_mcp && ctx.input(|i| i.viewport().minimized == Some(true)) {
+        if from_mcp && !self.tray_hidden() && ctx.input(|i| i.viewport().minimized == Some(true)) {
             return Err("Restore the ScreenCraft recorder so its MCP recording indicator is visible");
         }
         #[cfg(windows)]
         if self.rec.mode.is_private() {
             if self.rec.private_source.is_none() {
-                self.private.open = true;
+                if !from_mcp { self.private.open = true; }
                 return Err("Connect a private desktop publisher in Window first");
             }
             if self.rec.preview_request(&self.prefs)
@@ -366,6 +399,8 @@ impl App {
         if self.rec.started_by_mcp && !from_mcp {
             ctx.send_viewport_cmd(ViewportCommand::Title("ScreenCraft".into()));
         }
+        #[cfg(windows)]
+        self.show_countdown_from_tray(ctx);
         self.rec.started_by_mcp = from_mcp;
         self.rec.mcp_banner_drawn = false;
         self.stop_on_start = false;
@@ -380,9 +415,10 @@ impl App {
     }
 
     fn start_capture(&mut self, ctx: &egui::Context) {
-        if self.rec.mcp_indicator() && (!self.rec.mcp_banner_drawn || ctx.input(|i| i.viewport().visible() == Some(false))) {
+        if (self.rec.mcp_indicator() && !self.rec.mcp_banner_drawn)
+            || ((self.rec.mcp_indicator() || self.streams.active) && !self.indicator_visible(ctx)) {
             self.rec.phase = Phase::Idle;
-            self.sessions.start_failed("ScreenCraft could not show the MCP recording indicator");
+            self.sessions.start_failed("ScreenCraft could not show the recording or streaming indicator");
             return;
         }
         match self.rec.build_options(&self.prefs, self.streams.only) {
@@ -501,7 +537,10 @@ impl App {
                         }
                         Ok(f) => {
                             self.fresh.push(f.package.dir.clone());
-                            self.pending_open.push(f.package.dir.clone());
+                            // A background stop must not pop an editor over another application.
+                            if !self.background_capture() {
+                                self.pending_open.push(f.package.dir.clone());
+                            }
                         }
                         Err(e) => self.rec.show_error(e),
                     }
@@ -532,7 +571,12 @@ impl App {
                     self.screenshot(ctx, Default::default(), None);
                 } else if Some(ev.id) == self.hotkey_id {
                     match self.rec.phase {
-                        Phase::Idle => { let _ = self.begin_recording(ctx, false); }
+                        Phase::Idle => {
+                            if self.begin_recording(ctx, false).is_err() && self.tray_hidden() {
+                                #[cfg(windows)]
+                                self.show_panel(ctx);
+                            }
+                        }
                         Phase::Recording => self.finish_recording(ctx, false),
                         Phase::Countdown => self.finish_recording(ctx, false),
                         _ => {}
@@ -573,6 +617,11 @@ impl App {
     }
 
     fn set_agent_recording_allowed(&mut self, ctx: &egui::Context, allowed: bool) {
+        #[cfg(windows)]
+        if !self.tray.primary() {
+            self.rec.show_error("Change agent access in the first ScreenCraft instance.");
+            return;
+        }
         if !allowed {
             self.revoke_control(ctx);
         }
@@ -635,6 +684,11 @@ impl App {
         }));
     }
 
+    fn camera_suspended(&self) -> bool {
+        cfg!(windows) && self.rec.phase == Phase::Idle && self.rec.mode == Mode::Camera
+            && (self.tray_hidden() || self.rec.parked)
+    }
+
     fn handle_control(&mut self, ctx: &egui::Context, (request, send): Command) {
         if send.is_closed() {
             return;
@@ -667,6 +721,8 @@ impl App {
             Request::GetCaptureSetup => Reply::Setup(self.rec.capture_setup(&self.prefs)),
             Request::ExportMarkerScreenshots(params) => return self.export_markers(params, send),
             Request::TakeScreenshot(params) => return self.screenshot(ctx, params, Some(send)),
+            Request::PreviewCapture if self.camera_suspended() =>
+                Reply::Error("Show the recorder before requesting a camera preview".into()),
             Request::PreviewCapture => {
                 if !cfg!(any(windows, target_os = "macos")) {
                     Reply::Error("The desktop portal selects the source at recording time".into())
@@ -785,6 +841,8 @@ impl eframe::App for App {
                 self.revoke_control(ctx);
             }
         }
+        #[cfg(windows)]
+        self.pump_tray(ctx);
         let close = ctx.input(|i| i.viewport().close_requested());
         if close && self.rec.phase == Phase::Idle && self.area_picker.is_some() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -793,20 +851,24 @@ impl eframe::App for App {
             // Never drop an in-flight capture or abandon the encoder on Alt+F4.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.finish_recording(ctx, false);
-        } else if close && !self.save_before_quit(ctx) {
+        } else if close && (self.close_to_tray(ctx) || !self.save_before_quit(ctx)) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         if self.rec.mcp_indicator() {
-            let (minimized, occluded) = ctx.input(|i| {
-                let viewport = i.viewport();
-                (viewport.minimized == Some(true), viewport.occluded == Some(true))
-            });
-            // A new countdown may be restoring the recorder from its parked editor position.
-            let covered = occluded && (self.rec.phase != Phase::Countdown || self.rec.mcp_banner_drawn);
-            if minimized || covered {
+            let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+            // Give the first countdown frame time to restore a parked indicator.
+            let announced = self.rec.phase != Phase::Countdown || self.rec.mcp_banner_drawn;
+            if minimized || (announced && !self.indicator_visible(ctx)) {
                 if minimized { ctx.send_viewport_cmd(ViewportCommand::Minimized(false)); }
                 self.finish_recording(ctx, false);
             }
+        }
+        // A stream attached to a manual session must retain a visible live
+        // indicator too. End only the stream when the local recording is manual.
+        if self.streams.active && !self.rec.mcp_indicator()
+            && matches!(self.rec.phase, Phase::Starting | Phase::Recording | Phase::Confirm)
+            && !self.indicator_visible(ctx) {
+            self.stop_stream(ctx, Some("Live indicator was hidden".into()));
         }
         // Minimized recorders still run logic but may not draw any frames.
         self.rec.drain_probes(&self.prefs);
@@ -816,6 +878,8 @@ impl eframe::App for App {
         self.rec.streaming = self.streams.status.state == "live";
         self.rec.agent_stream = self.streams.agent;
         self.rec.stream_only = self.streams.only;
+        #[cfg(windows)]
+        self.update_tray(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -838,9 +902,18 @@ impl App {
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.dev_screenshot(&ctx);
-        self.rec.parked = !self.editors.is_empty();
+        let had_editors = !self.editors.is_empty();
+        self.rec.parked = had_editors;
+        #[cfg(windows)]
+        if self.tray.show_with_editor { self.rec.parked = false; }
         if self.headless { self.rec.drain_probes(&self.prefs); }
-        self.rec.refresh(&self.prefs);
+        if !self.tray_hidden() {
+            self.rec.refresh(&self.prefs);
+        } else if !had_editors && self.compressor.is_none() {
+            // Hidden windows still get UI passes on some winit backends. Do not start
+            // meters/camera, open viewports or poll sources while sitting in the tray.
+            return;
+        }
         if let Some(secs) = self.autorecord {
             match self.rec.phase {
                 Phase::Idle if !self.autorecord_started => {
@@ -889,12 +962,14 @@ impl App {
         }
 
         self.hover_window = None;
-        let a = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            if self.window_picker.is_some() { ui.disable(); }
-            self.rec.show(ui, &mut self.prefs)
-        }).inner;
-        self.handle_action(&ctx, a);
-        self.recorder_window.update(&ctx, self.native_window, &self.rec, &mut self.prefs);
+        if !self.tray_hidden() {
+            let a = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                if self.window_picker.is_some() { ui.disable(); }
+                self.rec.show(ui, &mut self.prefs)
+            }).inner;
+            self.handle_action(&ctx, a);
+            self.recorder_window.update(&ctx, self.native_window, &self.rec, &mut self.prefs);
+        }
 
         // editors, one window each
         let mut open_requests: Vec<std::path::PathBuf> = Vec::new();
@@ -1009,6 +1084,11 @@ impl App {
             }
         }
 
+        #[cfg(windows)]
+        self.editor_transition(&ctx, had_editors);
+        #[cfg(windows)]
+        if self.tray_hidden() && self.show_settings { self.show_panel(&ctx); }
+        if self.tray_hidden() { return; }
         self.show_window_picker(&ctx);
         // area picker + frame outline
         if self.rec.mode != Mode::Area {
@@ -1061,7 +1141,14 @@ impl App {
             self.show_permissions = crate::permissions::show(&ctx, &mut self.rec);
         }
         if self.show_settings {
-            let (open, change) = crate::permissions::recording_settings(&ctx, self.rec.agent_recording_allowed, self.control_error.as_deref());
+            let (open, change) = crate::permissions::recording_settings(
+                &ctx, self.rec.agent_recording_allowed, self.control_error.as_deref(),
+                #[cfg(windows)] &mut self.prefs,
+                #[cfg(windows)] &mut self.tray.startup,
+                #[cfg(windows)] self.tray.owner.is_some(),
+            );
+            #[cfg(windows)]
+            if !open { self.tray.startup = Default::default(); }
             self.show_settings = open;
             if let Some(allowed) = change {
                 self.set_agent_recording_allowed(&ctx, allowed);

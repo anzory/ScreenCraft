@@ -1,14 +1,18 @@
+#[cfg(windows)]
+mod app_tools;
 mod bench;
 
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{
-        CacheScope, Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+        Implementation, ListToolsResult, PaginatedRequestParams,
         ServerCapabilities, ServerConfig, Tool,
     },
     service::RequestContext,
-    tool, tool_handler, tool_router, ErrorData, Json, Peer, RoleServer, ServerHandler, ServiceExt,
+    tool, tool_handler, tool_router, ErrorData, Json, RoleServer, ServerHandler, ServiceExt,
 };
+#[cfg(not(windows))]
+use rmcp::{model::{CacheScope, ProtocolVersion}, Peer};
 use schemars::JsonSchema;
 use screencraft_control::{
     CaptureArea, CaptureSetup, CaptureWindow, ControlCapabilities, DisplayList, GuidedExportParams,
@@ -20,22 +24,27 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::{
     process::ExitCode,
-    sync::{Arc, LazyLock},
+    sync::LazyLock,
     time::Duration,
 };
+#[cfg(not(windows))]
+use std::sync::Arc;
+#[cfg(not(windows))]
 use tokio::sync::Mutex;
 
 const USAGE: &str = "Usage: screencraft-cli mcp";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+#[cfg(not(windows))]
 const PROBE_INTERVAL: Duration = Duration::from_secs(2);
 static TOOL_CATALOG: LazyLock<Vec<Tool>> = LazyLock::new(|| {
-    let mut tools = RecordingServer::tool_router().list_all();
+    let mut tools = RecordingServer::server_router().list_all();
     tools.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     tools
 });
 
 #[derive(Clone, Default)]
 struct RecordingServer {
+    #[cfg(not(windows))]
     last_tools: Arc<Mutex<Option<Vec<&'static str>>>>,
     bench: bench::Manager,
 }
@@ -61,14 +70,14 @@ struct DesktopStatus {
 enum ControlAccess {
     Connected(DesktopStatus),
     Unavailable(String),
-    Incompatible(u32),
+    Incompatible(ControlCapabilities),
 }
 
 impl ControlAccess {
     fn from_status(status: DesktopStatus) -> Self {
         if let Some(control) = &status.control {
             if control.protocol_version != CONTROL_PROTOCOL_VERSION {
-                return Self::Incompatible(control.protocol_version);
+                return Self::Incompatible(control.clone());
             }
         }
         Self::Connected(status)
@@ -85,11 +94,12 @@ impl ControlAccess {
         }
     }
 
-    fn visible(&self, name: &str, has_bench: bool) -> bool {
+    #[cfg(not(windows))]
+    fn visible(&self, name: &str, platform_tools: &[String], has_bench: bool) -> bool {
         if bench::TOOLS.contains(&name) {
             has_bench
         } else {
-            self.offers(name)
+            platform_tools.iter().any(|tool| tool == name) && self.offers(name)
         }
     }
 
@@ -98,11 +108,12 @@ impl ControlAccess {
         match self {
             Self::Connected(status) if offered => Ok(status.recording),
             Self::Connected(_) => Err(format!(
-                "The running ScreenCraft desktop app does not support {name}. Refresh the MCP tool list to see available tools."
+                "The running ScreenCraft desktop app does not support {name}. Check the desktop app version and platform."
             )),
             Self::Unavailable(error) => Err(error),
-            Self::Incompatible(version) => Err(format!(
-                "The ScreenCraft desktop app uses control protocol {version}, but this CLI supports {CONTROL_PROTOCOL_VERSION}. Use matching versions of ScreenCraft and screencraft-cli."
+            Self::Incompatible(control) => Err(format!(
+                "The ScreenCraft desktop app uses control protocol {}, but this CLI supports {CONTROL_PROTOCOL_VERSION}. Use matching versions of ScreenCraft and screencraft-cli.",
+                control.protocol_version,
             )),
         }
     }
@@ -381,14 +392,16 @@ impl RecordingServer {
 }
 
 impl RecordingServer {
+    #[cfg(not(windows))]
     async fn refresh_tools(&self, peer: &Peer<RoleServer>) -> Vec<&'static Tool> {
         // Serialize observations so a slower probe cannot overwrite a newer tool set.
         let mut last_tools = self.last_tools.lock().await;
         let access = probe_control().await;
+        let platform_tools = ControlCapabilities::for_desktop().tools;
         let has_bench = bench::available();
         let tools: Vec<_> = TOOL_CATALOG
             .iter()
-            .filter(|tool| access.visible(&tool.name, has_bench))
+            .filter(|tool| access.visible(&tool.name, &platform_tools, has_bench))
             .collect();
         let names = tools.iter().map(|tool| tool.name.as_ref()).collect();
         let changed = last_tools.as_ref().is_some_and(|last| *last != names);
@@ -400,6 +413,7 @@ impl RecordingServer {
         tools
     }
 
+    #[cfg(not(windows))]
     async fn watch_tools(&self, peer: &Peer<RoleServer>) {
         loop {
             tokio::time::sleep(PROBE_INTERVAL).await;
@@ -408,25 +422,28 @@ impl RecordingServer {
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = Self::server_router())]
 impl ServerHandler for RecordingServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(
-            ServerCapabilities::builder()
-                .enable_tools()
-                .enable_tool_list_changed()
-                .build(),
-        )
-        .with_server_info(Implementation::new(
-            "screencraft-cli",
-            env!("CARGO_PKG_VERSION"),
-        ))
-        .with_instructions(
-            "Control recording and export guided edits in the desktop app. Before recording, use \
-             get_capture_setup when available to check bounds, source_error and warning. After start, \
-             use the session's capture field for geometry. Installed Windows bench checks work \
-             independently with synthetic data.".to_string(),
-        )
+        let capabilities = ServerCapabilities::builder().enable_tools();
+        #[cfg(not(windows))]
+        let capabilities = capabilities.enable_tool_list_changed();
+        let instructions = "Control recording and export guided edits in the desktop app. Before recording, use \
+            get_capture_setup when available to check bounds, source_error and warning. After start, \
+            use the session's capture field for geometry. Installed Windows bench checks work \
+            independently with synthetic data.";
+        #[cfg(windows)]
+        let instructions = format!(
+            "{instructions} Tools stay listed when the app is closed. Check get_app_status for readiness. \
+             launch_app starts ScreenCraft in the tray without granting recording permission. \
+             Only use show_panel when the user wants the recorder displayed."
+        );
+        ServerConfig::new(capabilities.build())
+            .with_server_info(Implementation::new(
+                "screencraft-cli",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(instructions)
     }
 
     async fn list_tools(
@@ -434,16 +451,37 @@ impl ServerHandler for RecordingServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let tools = self.refresh_tools(&context.peer).await;
-        let mut result = ListToolsResult::with_all_items(tools.into_iter().cloned().collect());
-        if context
-            .protocol_version()
-            .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28)
+        #[cfg(windows)]
         {
-            result.ttl_ms = Some(0);
-            result.cache_scope = Some(CacheScope::Private);
+            let _ = context;
+            Ok(ListToolsResult::with_all_items(TOOL_CATALOG.clone()))
         }
-        Ok(result)
+        #[cfg(not(windows))]
+        {
+            let tools = self.refresh_tools(&context.peer).await;
+            let mut result = ListToolsResult::with_all_items(tools.into_iter().cloned().collect());
+            if context
+                .protocol_version()
+                .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28)
+            {
+                result.ttl_ms = Some(0);
+                result.cache_scope = Some(CacheScope::Private);
+            }
+            Ok(result)
+        }
+    }
+}
+
+impl RecordingServer {
+    fn server_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
+        let router = Self::tool_router();
+        #[cfg(windows)]
+        let router = {
+            let mut router = router;
+            router.merge(Self::app_router());
+            router
+        };
+        router
     }
 }
 
@@ -468,10 +506,15 @@ async fn run_request<T: DeserializeOwned>(
 async fn serve_mcp() -> Result<(), Box<dyn std::error::Error>> {
     let server = RecordingServer::default();
     let running = server.clone().serve(rmcp::transport::stdio()).await?;
-    let peer = running.peer().clone();
-    let result = tokio::select! {
-        result = running.waiting() => result,
-        _ = server.watch_tools(&peer) => unreachable!(),
+    #[cfg(windows)]
+    let result = running.waiting().await;
+    #[cfg(not(windows))]
+    let result = {
+        let peer = running.peer().clone();
+        tokio::select! {
+            result = running.waiting() => result,
+            _ = server.watch_tools(&peer) => unreachable!(),
+        }
     };
     server.bench.shutdown().await;
     result?;
@@ -557,6 +600,7 @@ mod tests {
     fn advertised_names_filter_the_router_and_gate_stale_calls() {
         let access = ControlAccess::from_status(desktop_status(Some(ControlCapabilities {
             protocol_version: CONTROL_PROTOCOL_VERSION,
+            app_version: None,
             tools: ["get_recording_status", "list_displays", "future_tool"]
                 .map(String::from)
                 .to_vec(),
@@ -581,6 +625,7 @@ mod tests {
     fn incompatible_protocol_does_not_fall_back_to_legacy() {
         let access = ControlAccess::from_status(desktop_status(Some(ControlCapabilities {
             protocol_version: 99,
+            app_version: None,
             tools: RECORDING_TOOLS.map(String::from).to_vec(),
         })));
         assert!(!access.offers("start_recording"));
@@ -625,6 +670,7 @@ mod tests {
         let mut desktop_response = response.clone();
         desktop_response["control"] = json!(ControlCapabilities {
             protocol_version: CONTROL_PROTOCOL_VERSION,
+            app_version: None,
             tools: RECORDING_TOOLS.map(String::from).to_vec(),
         });
         let desktop = rmcp::serde_json::from_value(desktop_response).unwrap();
@@ -693,18 +739,47 @@ mod tests {
     fn local_checks_do_not_depend_on_desktop_permissions_or_protocol() {
         let router = RecordingServer::tool_router();
         let offline = ControlAccess::Unavailable("closed".into());
-        let incompatible = ControlAccess::Incompatible(99);
         for name in bench::TOOLS {
             let tool = router.get(name).unwrap();
             assert!(tool.output_schema.is_some());
-            assert!(offline.visible(name, true));
-            assert!(incompatible.visible(name, true));
-            assert!(!offline.visible(name, false));
             assert!(!offline.offers(name));
         }
-        assert!(!offline.visible("start_stream", true));
-        assert!(!incompatible.visible("start_recording", true));
         assert_eq!(router.get("start_bench").unwrap().input_schema["additionalProperties"], false);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_catalog_is_independent_of_desktop_and_benchmark_availability() {
+        let offline = ControlAccess::Unavailable("closed".into());
+        let online = ControlAccess::from_status(desktop_status(Some(ControlCapabilities::for_desktop())));
+        assert!(offline.require("start_stream").is_err());
+        assert!(online.require("start_stream").is_ok());
+
+        let mut expected = ControlCapabilities::for_desktop().tools;
+        expected.extend(bench::TOOLS.map(String::from));
+        expected.extend(["get_app_status", "launch_app", "show_panel"].map(String::from));
+        expected.sort_unstable();
+        let names: Vec<_> = TOOL_CATALOG.iter().map(|tool| tool.name.as_ref()).collect();
+        assert_eq!(names.len(), 29);
+        assert_eq!(names, expected);
+        assert_eq!(RecordingServer::default().get_info().capabilities.tools.unwrap().list_changed, None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn non_windows_catalog_excludes_unsupported_tools() {
+        let platform_tools = ControlCapabilities::for_desktop().tools;
+        let mut advertised = platform_tools.clone();
+        advertised.extend(["launch_app", "show_panel"].map(String::from));
+        let access = ControlAccess::from_status(desktop_status(Some(ControlCapabilities {
+            protocol_version: CONTROL_PROTOCOL_VERSION,
+            app_version: None,
+            tools: advertised,
+        })));
+        assert!(access.visible("start_stream", &platform_tools, false));
+        assert!(!access.visible("launch_app", &platform_tools, false));
+        assert!(!access.visible("list_bench_scenarios", &platform_tools, false));
+        assert_eq!(access.visible("list_windows", &platform_tools, false), cfg!(target_os = "macos"));
     }
 
     #[test]

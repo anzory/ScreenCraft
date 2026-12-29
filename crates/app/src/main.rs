@@ -14,9 +14,118 @@ fn icon() -> eframe::egui::IconData {
     eframe::egui::IconData { rgba, width: info.width, height: info.height }
 }
 
+#[cfg(windows)]
+struct Launch {
+    owner: Option<screencraft_control::instance::Instance>,
+    hidden: bool,
+    background: bool,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StartMode {
+    Manual,
+    Login,
+    Tray,
+}
+
+#[cfg(windows)]
+#[derive(PartialEq, Eq, Debug)]
+enum LaunchAction {
+    ShowExisting,
+    LeaveExisting,
+    Create { hidden: bool },
+}
+
+#[cfg(windows)]
+fn launch_action(
+    mode: StartMode,
+    primary: bool,
+    prefs: screencraft::prefs::TrayPrefs,
+    developer: bool,
+) -> LaunchAction {
+    // A login entry or concurrent MCP launch must never raise an existing panel.
+    if !primary {
+        if mode != StartMode::Manual {
+            return LaunchAction::LeaveExisting;
+        }
+        if prefs.single_instance {
+            return LaunchAction::ShowExisting;
+        }
+    }
+    let hidden = mode == StartMode::Tray
+        || (primary && prefs.start_hidden && (mode == StartMode::Login || !developer));
+    LaunchAction::Create { hidden }
+}
+
+#[cfg(windows)]
+fn launch() -> std::io::Result<Option<Launch>> {
+    use screencraft_control::instance;
+    let mode = if std::env::args_os().skip(1).any(|a| a == "--tray") {
+        StartMode::Tray
+    } else if std::env::args_os().skip(1).any(|a| a == "--startup") {
+        StartMode::Login
+    } else {
+        StartMode::Manual
+    };
+    let prefs = screencraft::prefs::Prefs::load().tray;
+    let owner = instance::Instance::claim()?;
+    let developer = ["SCREENCRAFT_SHOT", "SCREENCRAFT_AUTORECORD", "SCREENCRAFT_OPEN"]
+        .iter().any(|k| std::env::var_os(k).is_some());
+    match launch_action(mode, owner.is_some(), prefs, developer) {
+        LaunchAction::LeaveExisting => Ok(None),
+        LaunchAction::ShowExisting => {
+            instance::show_panel()?;
+            Ok(None)
+        }
+        LaunchAction::Create { hidden } => Ok(Some(Launch {
+            owner, hidden, background: mode != StartMode::Manual,
+        })),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::{launch_action, LaunchAction::*, StartMode::*};
+    use screencraft::prefs::TrayPrefs;
+
+    #[test]
+    fn tray_background_launch_never_raises_or_duplicates_a_running_app() {
+        for single_instance in [true, false] {
+            let prefs = TrayPrefs { single_instance, ..TrayPrefs::default() };
+            for mode in [Login, Tray] {
+                assert_eq!(launch_action(mode, false, prefs, false), LeaveExisting);
+            }
+            let manual = if single_instance { ShowExisting } else { Create { hidden: false } };
+            assert_eq!(launch_action(Manual, false, prefs, false), manual);
+        }
+    }
+
+    #[test]
+    fn tray_mcp_start_is_hidden_and_login_respects_the_user_setting() {
+        for start_hidden in [true, false] {
+            let prefs = TrayPrefs { start_hidden, ..TrayPrefs::default() };
+            assert_eq!(launch_action(Manual, true, prefs, false), Create { hidden: start_hidden });
+            for developer in [true, false] {
+                assert_eq!(launch_action(Tray, true, prefs, developer), Create { hidden: true });
+                assert_eq!(launch_action(Login, true, prefs, developer), Create { hidden: start_hidden });
+            }
+        }
+    }
+}
+
 fn main() -> eframe::Result {
+    let viewport = screencraft::app::recorder_viewport().with_icon(icon());
+    #[cfg(windows)]
+    let Some(launch) = launch().map_err(|e| eframe::Error::AppCreation(e.into()))? else {
+        return Ok(());
+    };
+    #[cfg(windows)]
+    // winit reuses this flag on later style changes too. In particular switching
+    // to the MCP indicator after a tray restore must not activate the recorder.
+    let viewport = viewport.with_active(false);
     let options = eframe::NativeOptions {
-        viewport: screencraft::app::recorder_viewport().with_icon(icon()),
+        viewport,
         renderer: eframe::Renderer::Wgpu,
         #[cfg(windows)]
         wgpu_options: {
@@ -30,5 +139,11 @@ fn main() -> eframe::Result {
         },
         ..Default::default()
     };
-    eframe::run_native("ScreenCraft", options, Box::new(|cc| Ok(Box::new(screencraft::app::App::new(cc)))))
+    eframe::run_native("ScreenCraft", options, Box::new(|cc| {
+        #[cfg(windows)]
+        let app = screencraft::app::App::new_windows(cc, launch.owner, launch.hidden, launch.background)?;
+        #[cfg(not(windows))]
+        let app = screencraft::app::App::new(cc);
+        Ok(Box::new(app))
+    }))
 }

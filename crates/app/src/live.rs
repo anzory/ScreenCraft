@@ -125,8 +125,10 @@ impl Live {
             return;
         }
         let in_use = matches!(phase, Phase::Idle | Phase::Countdown | Phase::Recording | Phase::Confirm | Phase::Starting);
-        // camera
-        let want_cam = prefs.camera && in_use;
+        // The Windows tray and parked recorder have no preview. A manually
+        // started recording still owns the camera hub while hidden.
+        let suspended = cfg!(windows) && parked && phase == Phase::Idle;
+        let want_cam = prefs.camera && in_use && !suspended;
         let cam_key = prefs.camera_id.clone();
         if let Some(c) = &self.camera {
             if !want_cam || c.key != cam_key || (self.camera_preset != preset && phase == Phase::Idle) {
@@ -154,7 +156,7 @@ impl Live {
             });
         }
         // microphone meter (the recording reads the microphone itself while it runs)
-        let want_mic = prefs.microphone && phase == Phase::Idle;
+        let want_mic = prefs.microphone && phase == Phase::Idle && !suspended;
         let mic_key = prefs.microphone_id.clone();
         if let Some(m) = &self.mic {
             if !want_mic || m.key != mic_key {

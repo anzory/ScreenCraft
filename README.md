@@ -222,8 +222,8 @@ installer, with the version in the filename.
 
 ## Using it
 
-To let local MCP clients record with ScreenCraft, select **Allow agent recording** under
-**Window & Agent** in the recorder, or open **Settings** in the editor. The native `screencraft-cli mcp`
+To let local MCP clients record with ScreenCraft, select **Allow agent recording**
+in the recorder or in the editor's **Settings**. The native `screencraft-cli mcp`
 uses the normal recorder and shows an MCP indicator with the recording controls.
 See the [Windows, macOS and Linux setup instructions](mcp/README.md).
 
@@ -244,12 +244,45 @@ explain how to share a canvas and record it without capturing local input.
 
 1. Pick **Display / Window / Area**, choose the camera and audio inputs, press **Record** (or the
    shortcut). Press **Stop** in the bar, or use the shortcut again.
-2. The recording opens in the editor with zooms already generated from your clicks and typing.
+2. The recording normally opens in the editor with zooms generated from your clicks and typing.
+   For [background recordings on Windows](#windows-system-tray), open **Recent projects** in the tray.
 3. Adjust the look, trim and split, add annotations, captions and music, then **Export**.
 
 Recordings live in `~/Movies/ScreenCraft` (`Videos\ScreenCraft` on Windows and Linux) as
 `<name>.screencraft` folders; the location can be changed from the **Projects** menu. 0.3 recordings
 open as they are.
+
+### Windows system tray
+
+These features are in the Windows development branch. The packaged **0.5.0-rc.2**
+release candidate predates them.
+
+Click the ScreenCraft icon near the clock to show or hide the recorder. Hover for
+the capture source and status. The badge is white when idle, red for recording,
+green for streaming, orange for both and yellow when the recorder needs attention.
+
+Right-click to choose a **Capture source**, start or stop recording, take a screenshot,
+open **Recent projects** or the recordings folder, or change **Allow agent recording**.
+**Start stream (Live settings)…** opens the settings for review. **Stop stream** keeps
+any local recording running. **Stop recording and stream** ends both.
+
+Once a manual recording starts, you can hide the recorder without stopping it. MCP recordings
+and live streams require visible controls. A recording started from the hidden recorder
+shows the countdown and normally returns to the tray after saving, without opening the editor.
+
+Right-click and choose **Settings…** to change these defaults.
+
+- Under **System tray**, minimizing hides the recorder and closing an idle recorder
+  quits. Enable **Close the recorder to the tray** to keep it running. You can also
+  return to the tray when the last editor closes. To quit, stop any recording or
+  stream, wait for saving to finish and choose **Exit ScreenCraft** in the tray.
+- Under **Startup**, **Start with Windows** is off until you enable it for your
+  account. **Start ScreenCraft in the system tray** separately controls whether the
+  recorder starts hidden. `screencraft.exe --startup` uses that preference at sign-in.
+  `screencraft.exe --tray` starts hidden. Both leave an existing instance as it is.
+- **Allow only one instance of ScreenCraft** is on by default. Opening ScreenCraft
+  again shows the existing recorder. Even if you allow more instances, only the
+  first handles global shortcuts and [MCP commands](mcp/README.md#windows-app-controls).
 
 ### Shortcuts
 

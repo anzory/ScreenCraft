@@ -13,26 +13,112 @@ fn open_pane(url: &str) {
     let _ = crate::editor::open_url(url);
 }
 
-pub fn recording_settings(ctx: &egui::Context, mut enabled: bool, error: Option<&str>) -> (bool, Option<bool>) {
+pub(crate) fn recording_settings(
+    ctx: &egui::Context,
+    mut enabled: bool,
+    error: Option<&str>,
+    #[cfg(windows)] prefs: &mut crate::prefs::Prefs,
+    #[cfg(windows)] startup: &mut crate::app::tray::startup::Startup,
+    #[cfg(windows)] primary: bool,
+) -> (bool, Option<bool>) {
     let mut open = true;
     let mut change = None;
+    #[cfg(not(windows))]
     let builder = ViewportBuilder::default().with_title("Recording settings").with_inner_size([430.0, 245.0]).with_resizable(false);
+    #[cfg(windows)]
+    let builder = {
+        let ideal = Vec2::new(480., 610.);
+        let min = Vec2::new(320., 230.);
+        let size = ctx.input(|i| i.viewport().monitor_size)
+            .map_or(ideal, |screen| (screen - Vec2::new(48., 120.)).clamp(min, ideal));
+        let builder = ViewportBuilder::default()
+            .with_title("ScreenCraft · Settings")
+            .with_inner_size(size)
+            .with_min_inner_size(min)
+            .with_resizable(true);
+        if prefs.recorder_always_on_top { builder.with_always_on_top() } else { builder }
+    };
     ctx.show_viewport_immediate(ViewportId::from_hash_of("recording-settings"), builder, |ui, _| {
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(18)).show(ui, |ui| {
-            ui.heading("Agent access");
-            ui.add_space(8.0);
-            if ui.checkbox(&mut enabled, AGENT_RECORDING_LABEL).on_hover_cursor(egui::CursorIcon::PointingHand).changed() {
+        let mut agent_access = |ui: &mut egui::Ui| {
+            #[cfg(not(windows))]
+            let primary = true;
+            let consent = ui.add_enabled(primary, egui::Checkbox::new(&mut enabled, AGENT_RECORDING_LABEL));
+            if consent.on_hover_cursor(egui::CursorIcon::PointingHand).changed() {
                 change = Some(enabled);
+            }
+            #[cfg(windows)]
+            if !primary {
+                ui.colored_label(ACCENT_2, "Change this permission in the first running instance of ScreenCraft.");
             }
             ui.label(AGENT_RECORDING_HINT);
             if let Some(message) = error {
                 ui.colored_label(DANGER, message);
             }
+        };
+        #[cfg(not(windows))]
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(18)).show(ui, |ui| {
+            ui.heading("Agent access");
+            ui.add_space(8.0);
+            agent_access(ui);
             if ui.button("Done").clicked() { open = false; }
         });
+        #[cfg(windows)]
+        {
+            // Keep Done reachable even at high DPI or when an error expands the scroll area.
+            egui::Panel::bottom("settings-footer")
+                .resizable(false)
+                .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(16, 10)))
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if primary_button(ui, "Done").clicked() { open = false; }
+                    });
+                });
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(14)).show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 10.;
+                    let mut tray = prefs.tray;
+                    settings_group(ui, "Startup", |ui| {
+                        startup.ui(ui);
+                        ui.checkbox(&mut tray.start_hidden, "Start ScreenCraft in the system tray");
+                        ui.checkbox(&mut tray.single_instance, "Allow only one instance of ScreenCraft");
+                        ui.colored_label(LABEL, "Only the first instance handles MCP commands and global shortcuts.");
+                    });
+                    settings_group(ui, "System tray", |ui| {
+                        ui.checkbox(&mut tray.minimize, "Minimize the recorder to the tray");
+                        ui.checkbox(&mut tray.close, "Close the recorder to the tray");
+                        ui.checkbox(&mut tray.after_editor, "Return to the tray when the last editor closes");
+                        ui.colored_label(LABEL, "Use the tray icon to show the recorder or quit ScreenCraft.");
+                    });
+                    if tray != prefs.tray {
+                        startup.save_error = prefs.save_tray(tray).err().map(|e| e.to_string());
+                    }
+                    if let Some(error) = &startup.save_error {
+                        ui.colored_label(DANGER, format!("Could not save tray settings: {error}"));
+                    }
+                    settings_group(ui, "Agent access", &mut agent_access);
+                });
+            });
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) { open = false; }
+        }
         if ui.ctx().input(|i| i.viewport().close_requested()) { open = false; }
     });
     (open, change)
+}
+
+#[cfg(windows)]
+fn settings_group(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1., LINE))
+        .corner_radius(10)
+        .inner_margin(14)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.;
+            ui.heading(title);
+            ui.add_space(3.);
+            body(ui);
+        });
 }
 
 /// Draw the window; returns false once the user is done with it.

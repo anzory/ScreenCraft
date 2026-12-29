@@ -9,6 +9,8 @@ use tokio::sync::oneshot;
 mod unix;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub mod instance;
 
 mod stream;
 pub use stream::*;
@@ -282,6 +284,8 @@ pub const CAPTURE_WINDOW_TOOLS: [&str; 2] = ["list_windows", "set_capture_window
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ControlCapabilities {
     pub protocol_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
     /// MCP tool names supported by this desktop build and platform.
     pub tools: Vec<String>,
 }
@@ -302,6 +306,7 @@ impl ControlCapabilities {
         }
         Self {
             protocol_version: CONTROL_PROTOCOL_VERSION,
+            app_version: Some(env!("CARGO_PKG_VERSION").into()),
             tools,
         }
     }

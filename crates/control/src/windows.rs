@@ -42,7 +42,7 @@ fn checked(ok: i32) -> io::Result<()> {
     }
 }
 
-fn identity() -> io::Result<(String, u32)> {
+pub(super) fn identity() -> io::Result<(String, u32)> {
     unsafe {
         let mut token = null_mut();
         checked(OpenProcessToken(

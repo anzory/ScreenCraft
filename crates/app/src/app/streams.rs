@@ -20,6 +20,7 @@ pub(super) struct Streams {
     pending: Option<Pending>,
     publisher: Option<Publisher>,
     began: Option<Instant>,
+    indicator_deadline: Option<Instant>,
     message: Option<String>,
 }
 
@@ -35,6 +36,7 @@ impl Streams {
         self.status.state = if error.is_some() { "failed" } else { "stopped" }.into();
         self.status.error = error;
         self.began = None;
+        self.indicator_deadline = None;
     }
     fn check(&self, id: &str) -> Result<(), String> {
         if self.active && self.status.stream_id.as_deref() == Some(id) {
@@ -100,12 +102,7 @@ impl App {
             return Err("Missing screencraft-stream next to ScreenCraft".into());
         }
         let idle = self.rec.phase == Phase::Idle;
-        if agent
-            && !idle
-            && ctx.input(|i| {
-                i.viewport().visible() == Some(false) || i.viewport().minimized == Some(true)
-            })
-        {
+        if !idle && !self.indicator_visible(ctx) {
             return Err("Restore the recorder to show the live indicator".into());
         }
         if idle {
@@ -114,7 +111,14 @@ impl App {
         self.streams.only = idle && !p.record_locally;
         self.streams.active = true;
         self.streams.agent = agent;
-        self.streams.open = true;
+        if !agent {
+            self.streams.open = true;
+        } else if !idle {
+            // Do not publish even one frame before the MCP indicator has appeared
+            // on a manual recording. Layout can require an extra frame to resize.
+            self.rec.mcp_banner_drawn = false;
+            self.streams.indicator_deadline = Some(Instant::now() + Duration::from_secs(3));
+        }
         self.streams.message = None;
         self.streams.status = StreamStatus {
             state: "starting".into(),
@@ -124,7 +128,7 @@ impl App {
             system_percent: if self.rec.mode.is_private() { 0 } else { 100 },
             ..Default::default()
         };
-        if !idle {
+        if !idle && !agent {
             self.attach_stream();
         }
         Ok(self.streams.status.clone())
@@ -174,6 +178,20 @@ impl App {
         }
         if self.rec.phase == Phase::Idle {
             self.stop_stream(ctx, Some("Capture did not start".into()));
+            return;
+        }
+        if let Some(deadline) = self.streams.indicator_deadline {
+            if self.rec.mcp_banner_drawn {
+                self.streams.indicator_deadline = None;
+                self.attach_stream();
+            } else {
+                if Instant::now() >= deadline {
+                    self.stop_stream(ctx, Some("Could not display the agent streaming indicator".into()));
+                }
+                return;
+            }
+        } else if self.streams.agent && !self.rec.started_by_mcp && !self.rec.mcp_banner_drawn {
+            self.stop_stream(ctx, Some("Agent streaming indicator was hidden".into()));
             return;
         }
         if let Some(rx) = &self.streams.pending {
@@ -263,6 +281,8 @@ impl App {
             Request::GetStreamPreview(p) => {
                 if let Err(e) = self.streams.check(&p.stream_id) {
                     Err(e)
+                } else if self.streams.indicator_deadline.is_some() {
+                    Err("Waiting for the agent streaming indicator".into())
                 } else if self
                     .preview_job
                     .as_ref()

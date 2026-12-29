@@ -1,10 +1,10 @@
 # Control ScreenCraft from an MCP client
 
 For [synthetic background checks on Windows](#background-checks-on-windows), start
-only the MCP server. For **recording**, open ScreenCraft, choose the capture mode
-(Display, Window, Area or Camera) and inputs, then select
-**Allow agent recording** under **Window & Agent**. The same checkbox is available in the editor's
-**Settings**. The permission is off on a new installation and your choice is saved across restarts. Enabling it lets processes
+only the MCP server. Before your first **recording**, choose the capture mode
+(Display, Window, Area or Camera) and inputs in ScreenCraft. Select **Allow agent
+recording** in the recorder or the editor's **Settings**. The permission is off
+on a new installation and your choice is saved across restarts. Enabling it lets processes
 running as your user control the recorder in the same desktop session on Windows, or via
 your private local socket on macOS and Linux.
 
@@ -36,11 +36,11 @@ With the desktop app closed, ask Codex to call `list_bench_scenarios`, run
 For the optional synthetic video check, select `audio_mjpeg`. Both scenarios
 run without recorder or stream permission.
 
-For desktop capture, open ScreenCraft, choose the source and inputs, then
-enable **Allow agent recording**. A private desktop connection and a live
-profile each require their own grant when used from MCP. The tool list follows
-the running app's capabilities. [Private desktop](#private-desktop-on-windows)
-· [Live output](#live-output)
+For desktop capture with **0.5.0-rc.2**, open ScreenCraft manually and enable
+**Allow agent recording** on the recorder bar. With the Windows
+development build you can also use the [app controls](#windows-app-controls).
+Both [private desktop connections](#private-desktop-on-windows) and
+[live profiles](#live-output) require separate grants.
 
 For a source checkout, install the native prerequisites and run these commands
 from the repository root. [Windows source build](../README.md#windows-source-build)
@@ -48,8 +48,31 @@ from the repository root. [Windows source build](../README.md#windows-source-bui
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1 -AppOnly
 codex mcp add screencraft -- (Resolve-Path .\target\release\screencraft-cli.exe).Path mcp
-Start-Process .\target\release\screencraft.exe
 ```
+
+### Windows app controls
+
+Use the desktop app and CLI from the same **Windows development build** in
+one directory. Reconnect your MCP client after replacing the CLI. This CLI
+always lists **29 tools**, even when ScreenCraft is closed or agent recording
+is off. It checks support and access when you call a tool. Listing tools
+doesn't start ScreenCraft or grant permission.
+
+| Tool | Result |
+| --- | --- |
+| `get_app_status()` | Reports `running`, `tray_hidden`, `agent_recording_allowed` and `connected`, plus versions and control capabilities when known. |
+| `launch_app()` | Starts the adjacent `ScreenCraft.exe --tray` and returns `started` and app status. An existing instance keeps its visibility. |
+| `show_panel()` | Asks the running primary instance to show the recorder. This can change focus. `panel_requested` confirms the request only. |
+
+Call `get_app_status` first. If the app is closed, call `launch_app`. If you
+need to review inputs or enable **Allow agent recording**, use `show_panel`
+or the [tray menu](../README.md#windows-system-tray). Only the primary instance
+accepts MCP commands. These three tools work without recording permission.
+
+Before capture, check that `connected` and `control_compatible` are true and
+that `supported_desktop_tools` includes the command you need. A running app
+can have recording disabled. Older apps may be undetectable with access off
+and may report no tray state or version. Open those apps manually.
 
 ## macOS and Linux source setup
 
@@ -103,13 +126,15 @@ why. Retrieve the latest result before starting another run or disconnecting.
 
 ## Recording
 
-The CLI asks the running desktop app which tools its local control protocol supports.
-Apps that predate capability discovery expose the three recording tools. When the app
-is closed or agent recording is disabled, those tools stay listed and explain how
-to connect when called. An incompatible control protocol hides desktop commands.
-The installed background tools remain available independently.
-The CLI refreshes the list on request and sends an MCP list-change notification when
-the available tools change, including when you open or restart ScreenCraft.
+The **Windows development CLI** keeps its [tool list](#windows-app-controls)
+fixed. The **Windows 0.5.0-rc.2, macOS and Linux CLIs** adjust the list to
+the running app and notify clients when it changes. When the app is closed
+or access is off, those CLIs still list the three basic recording commands.
+An incompatible protocol hides desktop commands on those CLIs. Installed
+Windows background checks work independently.
+
+With any CLI, apps that predate capability discovery support only
+`start_recording`, `get_recording_status` and `stop_recording` over MCP.
 
 | Tool | Result |
 | --- | --- |
@@ -246,8 +271,11 @@ depends on the desktop environment. Windows and macOS request exclusion of the
 recorder window from screen capture. On Linux the bar can appear in a recording
 of the entire display.
 
-Clearing **Allow agent recording** on the panel or in the editor settings cancels a countdown or stops and saves an active
-MCP recording. A recording started by the user keeps its original controls when
+On the Windows development branch, a hidden recorder reappears for the countdown.
+The tray cannot hide an MCP recording or a live stream. Clearing **Allow agent
+recording** on the panel, in settings or in the Windows tray cancels an MCP
+countdown, stops and saves an active MCP recording and ends agent streams.
+A recording started by the user keeps its original controls when
 a client queries or joins it.
 
 The recording has no preset duration. After a manual Stop the same ID retrieves the

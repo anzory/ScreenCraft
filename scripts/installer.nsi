@@ -111,6 +111,13 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\ScreenCraft.lnk"
   Delete "$DESKTOP\ScreenCraft.lnk"
+  ; Leave a different installation's startup entry or a customized command alone.
+  ClearErrors
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ScreenCraft"
+  ${IfNot} ${Errors}
+  ${AndIf} $0 == '"$INSTDIR\ScreenCraft.exe" --startup'
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ScreenCraft"
+  ${EndIf}
   DeleteRegKey HKCU "Software\ScreenCraft"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ScreenCraft"
   ; recordings in %USERPROFILE%\ScreenCraft Projects are left untouched

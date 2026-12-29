@@ -6,6 +6,8 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    #[cfg(windows)]
+    pub tray: TrayPrefs,
     pub recorder_always_on_top: bool,
     pub recorder_compact: bool,
     pub recorder_window: Option<RecorderPlacement>,
@@ -31,6 +33,30 @@ pub struct Prefs {
     pub dismissed_update: Option<String>,
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrayPrefs {
+    pub minimize: bool,
+    pub close: bool,
+    pub start_hidden: bool,
+    pub after_editor: bool,
+    pub single_instance: bool,
+}
+
+#[cfg(windows)]
+impl Default for TrayPrefs {
+    fn default() -> Self {
+        Self {
+            minimize: true,
+            close: false,
+            start_hidden: false,
+            after_editor: false,
+            single_instance: true,
+        }
+    }
+}
+
 /// Global physical origin and logical client size. Keep the system frame out of the saved size.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RecorderPlacement {
@@ -44,6 +70,8 @@ impl Default for Prefs {
     fn default() -> Self {
         let base = dirs::video_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
         Self {
+            #[cfg(windows)]
+            tray: TrayPrefs::default(),
             recorder_always_on_top: false,
             recorder_compact: true,
             recorder_window: None,
@@ -69,6 +97,9 @@ impl Default for Prefs {
 }
 
 fn path() -> Option<PathBuf> {
+    // Synthetic UI clicks can reach Prefs::save. Unit tests must not load or
+    // overwrite the operator's settings or recording consent.
+    if cfg!(test) { return None; }
     dirs::config_dir().map(|d| d.join("ScreenCraft").join("settings.json"))
 }
 
@@ -107,6 +138,7 @@ impl Prefs {
         p
     }
 
+    #[cfg(not(windows))]
     pub fn save(&self) {
         if let Some(p) = path() {
             if let Some(dir) = p.parent() {
@@ -116,5 +148,98 @@ impl Prefs {
                 let _ = std::fs::write(p, json);
             }
         }
+    }
+}
+
+#[cfg(windows)]
+impl Prefs {
+    pub fn save(&self) {
+        if let Some(p) = path() {
+            let _ = self.write_windows_settings(&p, None);
+        }
+    }
+
+    pub fn save_tray(&mut self, requested: TrayPrefs) -> std::io::Result<()> {
+        let p = path().ok_or_else(|| std::io::Error::other("No settings directory"))?;
+        self.tray = self.write_windows_settings(&p, Some(requested))?;
+        Ok(())
+    }
+
+    fn write_windows_settings(
+        &self,
+        p: &std::path::Path,
+        requested: Option<TrayPrefs>,
+    ) -> std::io::Result<TrayPrefs> {
+        use std::{fs, io};
+        fs::create_dir_all(p.parent().expect("settings directory"))?;
+        // A second instance can save on exit while the first is changing a checkbox.
+        // Serialize the read/merge/write without blocking the UI on another process.
+        let lock = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(p.with_extension("lock"))?;
+        lock.try_lock().map_err(io::Error::from)?;
+        let latest = match fs::read(p) {
+            Ok(data) => serde_json::from_slice(&data).unwrap_or_else(|_| self.clone()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.clone(),
+            Err(e) => return Err(e),
+        };
+        let settings = self.for_save(latest, requested);
+        let temp = p.with_extension("json.tmp");
+        fs::write(&temp, serde_json::to_vec_pretty(&settings)?)?;
+        fs::rename(temp, p)?;
+        Ok(settings.tray)
+    }
+
+    fn for_save(&self, mut latest: Self, requested: Option<TrayPrefs>) -> Self {
+        let Some(new) = requested else {
+            // A routine save must preserve tray changes made by a different instance.
+            return Self { tray: latest.tray, ..self.clone() };
+        };
+        let old = self.tray;
+        let tray = &mut latest.tray;
+        for (saved, before, after) in [
+            (&mut tray.minimize, old.minimize, new.minimize),
+            (&mut tray.close, old.close, new.close),
+            (&mut tray.start_hidden, old.start_hidden, new.start_hidden),
+            (&mut tray.after_editor, old.after_editor, new.after_editor),
+            (&mut tray.single_instance, old.single_instance, new.single_instance),
+        ] {
+            if before != after {
+                *saved = after;
+            }
+        }
+        latest
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_defaults_upgrade_legacy_and_partial_settings_without_startup_consent() {
+        let legacy: Prefs = serde_json::from_str(r#"{"fps":60}"#).unwrap();
+        assert_eq!(legacy.fps, 60);
+        assert!(legacy.tray.minimize && legacy.tray.single_instance);
+        assert!(!legacy.tray.close && !legacy.tray.start_hidden && !legacy.tray.after_editor);
+        let partial: Prefs = serde_json::from_str(r#"{"tray":{"close":true,"startup":true}}"#).unwrap();
+        assert_eq!(partial.tray, TrayPrefs { close: true, ..legacy.tray });
+        assert!(serde_json::to_value(partial.tray).unwrap().get("startup").is_none());
+    }
+
+    #[test]
+    fn tray_edits_survive_stale_saves_and_merge_only_explicit_changes() {
+        let stale = Prefs::default();
+        let mut latest = stale.clone();
+        latest.tray.single_instance = false;
+        latest.tray.start_hidden = true;
+        latest.fps = 60;
+        assert_eq!(stale.for_save(latest.clone(), None).tray, latest.tray);
+        let requested = TrayPrefs { close: true, minimize: false, after_editor: true, ..stale.tray };
+        let merged = stale.for_save(latest, Some(requested));
+        assert_eq!(merged.fps, 60);
+        assert_eq!(merged.tray, TrayPrefs { single_instance: false, start_hidden: true, ..requested });
     }
 }

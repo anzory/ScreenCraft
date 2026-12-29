@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The [Windows system tray](README.md#windows-system-tray) adds recorder, screenshot,
+  live output and project shortcuts. Choose when to hide the recorder and whether
+  to start with Windows. Sign-in startup is off by default. MCP recordings and live
+  streams keep visible controls.
+- The [Windows MCP CLI](mcp/README.md#windows-app-controls) lists all 29 tools
+  even with the app closed. Use `get_app_status`, `launch_app` and `show_panel`
+  to check, launch or show the recorder without changing recording permissions.
 - **Window** opens a resizable, searchable list with automatic refresh. On Windows,
   inactive and minimized apps are included. Restore minimized windows manually
   before capture. **Private desktop…** is a separate action in the picker.

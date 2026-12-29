@@ -38,6 +38,7 @@ fn executable() -> Result<PathBuf, String> {
     Err("Install the matching Windows bench next to screencraft-cli.exe.".into())
 }
 
+#[cfg(not(windows))]
 pub fn available() -> bool {
     executable().is_ok()
 }
