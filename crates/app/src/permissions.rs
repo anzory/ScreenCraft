@@ -18,7 +18,7 @@ pub(crate) fn recording_settings(
     mut enabled: bool,
     error: Option<&str>,
     #[cfg(windows)] prefs: &mut crate::prefs::Prefs,
-    #[cfg(windows)] startup: &mut crate::app::tray::startup::Startup,
+    #[cfg(windows)] window: &mut crate::app::settings_window::SettingsWindow,
     #[cfg(windows)] primary: bool,
 ) -> (bool, Option<bool>) {
     let mut open = true;
@@ -26,19 +26,13 @@ pub(crate) fn recording_settings(
     #[cfg(not(windows))]
     let builder = ViewportBuilder::default().with_title("Recording settings").with_inner_size([430.0, 245.0]).with_resizable(false);
     #[cfg(windows)]
-    let builder = {
-        let ideal = Vec2::new(480., 610.);
-        let min = Vec2::new(320., 230.);
-        let size = ctx.input(|i| i.viewport().monitor_size)
-            .map_or(ideal, |screen| (screen - Vec2::new(48., 120.)).clamp(min, ideal));
-        let builder = ViewportBuilder::default()
-            .with_title("ScreenCraft · Settings")
-            .with_inner_size(size)
-            .with_min_inner_size(min)
-            .with_resizable(true);
-        if prefs.recorder_always_on_top { builder.with_always_on_top() } else { builder }
-    };
+    let builder = window.builder(prefs);
     ctx.show_viewport_immediate(ViewportId::from_hash_of("recording-settings"), builder, |ui, _| {
+        #[cfg(windows)]
+        let startup = {
+            window.fit_to_monitor(ui.ctx());
+            &mut window.startup
+        };
         let mut agent_access = |ui: &mut egui::Ui| {
             #[cfg(not(windows))]
             let primary = true;

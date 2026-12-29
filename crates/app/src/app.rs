@@ -36,6 +36,8 @@ fn set_transparent_window_background(handle: std::num::NonZeroIsize) {
 mod private_desktop;
 mod recorder_window;
 #[cfg(windows)]
+pub(crate) mod settings_window;
+#[cfg(windows)]
 pub(crate) mod tray;
 mod window_picker;
 pub use recorder_window::recorder_viewport;
@@ -61,6 +63,8 @@ pub struct App {
     preview_job: Option<std::thread::JoinHandle<()>>,
     preview_consent: std::sync::Arc<()>,
     show_settings: bool,
+    #[cfg(windows)]
+    settings_window: settings_window::SettingsWindow,
     control_error: Option<String>,
     last_consent_check: Instant,
     editors: Vec<EditorWin>,
@@ -266,6 +270,8 @@ impl App {
             preview_job: None,
             preview_consent: Default::default(),
             show_settings: false,
+            #[cfg(windows)]
+            settings_window: Default::default(),
             control_error: None,
             last_consent_check: Instant::now(),
             prefs,
@@ -1089,6 +1095,8 @@ impl App {
         #[cfg(windows)]
         if self.tray_hidden() && self.show_settings { self.show_panel(&ctx); }
         if self.tray_hidden() { return; }
+        #[cfg(windows)]
+        if self.tray.defer_dialogs(&ctx) { return; }
         self.show_window_picker(&ctx);
         // area picker + frame outline
         if self.rec.mode != Mode::Area {
@@ -1141,14 +1149,16 @@ impl App {
             self.show_permissions = crate::permissions::show(&ctx, &mut self.rec);
         }
         if self.show_settings {
+            #[cfg(windows)]
+            self.settings_window.prepare(&ctx, self.native_window, self.rec.parked, &self.prefs);
             let (open, change) = crate::permissions::recording_settings(
                 &ctx, self.rec.agent_recording_allowed, self.control_error.as_deref(),
                 #[cfg(windows)] &mut self.prefs,
-                #[cfg(windows)] &mut self.tray.startup,
-                #[cfg(windows)] self.tray.owner.is_some(),
+                #[cfg(windows)] &mut self.settings_window,
+                #[cfg(windows)] self.tray.primary(),
             );
             #[cfg(windows)]
-            if !open { self.tray.startup = Default::default(); }
+            if !open { self.settings_window = Default::default(); }
             self.show_settings = open;
             if let Some(allowed) = change {
                 self.set_agent_recording_allowed(&ctx, allowed);

@@ -22,8 +22,8 @@ pub(super) struct Desktop {
     icon: Option<Tray>,
     retry_at: Option<Instant>,
     menu: Option<Receiver<Command>>,
-    pub(super) startup: startup::Startup,
     pub(super) show_with_editor: bool,
+    restored_frame: Option<u64>,
     return_to_tray: bool,
     exiting: bool,
 }
@@ -40,6 +40,18 @@ impl Desktop {
                 owner.set_hidden(icon.hidden());
             }
         }
+    }
+
+    pub(super) fn defer_dialogs(&self, ctx: &egui::Context) -> bool {
+        // eframe 0.36 can paint a hidden Windows root directly from new_events,
+        // outside the event-loop context needed to create an immediate viewport.
+        // ShowWindow is synchronous, but only the next redraw is safe. A discarded
+        // layout pass in the same frame must not open the dialog either.
+        if self.restored_frame == Some(ctx.cumulative_frame_nr()) {
+            ctx.request_repaint();
+            return true;
+        }
+        false
     }
 }
 
@@ -138,6 +150,9 @@ impl App {
     }
 
     pub(super) fn show_panel(&mut self, ctx: &egui::Context) {
+        if self.tray_hidden() {
+            self.tray.restored_frame = Some(ctx.cumulative_frame_nr());
+        }
         self.tray.show_with_editor = !self.editors.is_empty();
         self.tray.return_to_tray = false;
         self.tray.set_hidden(false);
@@ -146,6 +161,7 @@ impl App {
             // recorder. Bring it into view without taking keyboard focus.
             unsafe {
                 if IsIconic(hwnd as _) != 0 {
+                    self.tray.restored_frame = Some(ctx.cumulative_frame_nr());
                     ShowWindow(hwnd as _, SW_SHOWNOACTIVATE);
                 }
                 SetWindowPos(
@@ -396,5 +412,32 @@ impl App {
         } else {
             self.tray.retry_at = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_panel_waits_for_a_new_frame_before_creating_dialogs() {
+        let ctx = egui::Context::default();
+        let mut tray = Desktop::default();
+        let mut passes = 0;
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
+            if passes == 0 {
+                assert!(!tray.defer_dialogs(ui.ctx()));
+                tray.restored_frame = Some(ui.ctx().cumulative_frame_nr());
+                ui.ctx().request_discard("second layout pass");
+            }
+            assert!(tray.defer_dialogs(ui.ctx()));
+            passes += 1;
+        });
+        frame.textures_delta.clear();
+        assert_eq!(passes, 2);
+        let mut next = ctx.run_ui(Default::default(), |ui| {
+            assert!(!tray.defer_dialogs(ui.ctx()));
+        });
+        next.textures_delta.clear();
     }
 }

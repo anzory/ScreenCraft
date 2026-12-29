@@ -60,7 +60,7 @@ pub(super) struct RecorderWindow {
     last_scale: f32,
 }
 
-fn remember(outer: Rect, inner: Vec2, scale: f32) -> RecorderPlacement {
+pub(super) fn remember(outer: Rect, inner: Vec2, scale: f32) -> RecorderPlacement {
     RecorderPlacement {
         x: (outer.left() * scale).round() as i32,
         y: (outer.top() * scale).round() as i32,
@@ -104,7 +104,6 @@ pub(super) fn native_work(hwnd: Option<isize>, saved: Option<RecorderPlacement>,
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    let hwnd = hwnd?;
     // SAFETY: hwnd belongs to our root viewport. The output structure is sized for GetMonitorInfoW.
     unsafe {
         let monitor = match saved {
@@ -118,7 +117,7 @@ pub(super) fn native_work(hwnd: Option<isize>, saved: Option<RecorderPlacement>,
                 },
                 MONITOR_DEFAULTTONEAREST,
             ),
-            None => MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST),
+            None => MonitorFromWindow(hwnd? as _, MONITOR_DEFAULTTONEAREST),
         };
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
