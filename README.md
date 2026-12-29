@@ -284,6 +284,13 @@ Right-click and choose **Settings…** to change these defaults.
   again shows the existing recorder. Even if you allow more instances, only the
   first handles global shortcuts and [MCP commands](mcp/README.md#windows-app-controls).
 
+The Windows app starts without a console in both debug and release builds.
+For troubleshooting, open `%LOCALAPPDATA%\ScreenCraft\Logs\ScreenCraft.log`.
+It records startup, shutdown and selected diagnostic events with UTC timestamps
+and process IDs. Each file is limited to 1 MiB. The previous file is kept as
+`ScreenCraft.previous.log`. ScreenCraft continues to run if the log is unavailable.
+The MCP server keeps its standard input and output for the client.
+
 ### Shortcuts
 
 `Space` play / pause (hold for 2×) · `S` split · `Z` add a zoom · `Delete` remove the selection ·

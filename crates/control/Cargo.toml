@@ -6,6 +6,7 @@ license.workspace = true
 description = "Local recording control for the ScreenCraft desktop app"
 
 [dependencies]
+log = "0.4"
 dirs = "7"
 schemars = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }

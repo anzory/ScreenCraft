@@ -311,6 +311,7 @@ impl MultiSource {
         let camera = camera_path.as_ref().and_then(|p| match VideoSource::open(p) {
             Ok(v) => Some(v),
             Err(e) => {
+                log::warn!(target: "screencraft", "camera video could not be opened for playback");
                 eprintln!("[screencraft] camera not shown: {e}");
                 None
             }

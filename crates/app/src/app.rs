@@ -532,8 +532,14 @@ impl App {
                     self.sessions.stopped(&r, discard);
                     if self.autorecord.is_some() {
                         match &r {
-                            Ok(f) => eprintln!("[autorecord] finished: {} frames, {:.2}s, encoder {}, package {}", f.frames, f.duration_ms / 1000.0, f.encoder, f.package.dir.display()),
-                            Err(e) => eprintln!("[autorecord] failed: {e}"),
+                            Ok(f) => {
+                                log::info!(target: "screencraft", "autorecord finished, {} frames, {:.2}s", f.frames, f.duration_ms / 1000.0);
+                                eprintln!("[autorecord] finished: {} frames, {:.2}s, encoder {}, package {}", f.frames, f.duration_ms / 1000.0, f.encoder, f.package.dir.display());
+                            }
+                            Err(e) => {
+                                log::error!(target: "screencraft", "autorecord finalization failed");
+                                eprintln!("[autorecord] failed: {e}");
+                            }
                         }
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     }
@@ -896,6 +902,7 @@ impl eframe::App for App {
         for e in &mut self.editors {
             e.ed.pause();
             if e.ed.dirty && !e.ed.save_now() {
+                log::error!(target: "screencraft", "could not save project on exit");
                 eprintln!("{}", e.ed.error.as_deref().unwrap_or("Could not save project."));
             }
         }
@@ -930,6 +937,7 @@ impl App {
                 _ => {}
             }
             if self.rec.error.is_some() && self.rec.phase == Phase::Idle && self.autorecord_started {
+                log::error!(target: "screencraft", "autorecord stopped with an error");
                 eprintln!("[autorecord] error: {}", self.rec.error.as_ref().map(|e| e.0.clone()).unwrap_or_default());
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }

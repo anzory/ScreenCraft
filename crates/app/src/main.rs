@@ -1,4 +1,7 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod diagnostics;
 
 /// The app icon (the same artwork as the bundle's), so the Dock never shows a default one.
 fn icon() -> eframe::egui::IconData {
@@ -72,7 +75,9 @@ fn launch() -> std::io::Result<Option<Launch>> {
     let owner = instance::Instance::claim()?;
     let developer = ["SCREENCRAFT_SHOT", "SCREENCRAFT_AUTORECORD", "SCREENCRAFT_OPEN"]
         .iter().any(|k| std::env::var_os(k).is_some());
-    match launch_action(mode, owner.is_some(), prefs, developer) {
+    let action = launch_action(mode, owner.is_some(), prefs, developer);
+    log::info!(target: "screencraft", "launch {mode:?}, {action:?}");
+    match action {
         LaunchAction::LeaveExisting => Ok(None),
         LaunchAction::ShowExisting => {
             instance::show_panel()?;
@@ -115,6 +120,21 @@ mod tests {
 }
 
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    diagnostics::start();
+    let result = run();
+    #[cfg(windows)]
+    {
+        match &result {
+            Ok(()) => log::info!(target: "screencraft", "normal exit"),
+            Err(error) => log::error!(target: "screencraft", "{}", diagnostics::failure_reason(error)),
+        }
+        log::logger().flush();
+    }
+    result
+}
+
+fn run() -> eframe::Result {
     let viewport = screencraft::app::recorder_viewport().with_icon(icon());
     #[cfg(windows)]
     let Some(launch) = launch().map_err(|e| eframe::Error::AppCreation(e.into()))? else {

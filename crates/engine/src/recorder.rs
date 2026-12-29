@@ -418,6 +418,7 @@ impl Recording {
             match crate::camera_rec::CameraRecorder::start(c.hub.clone(), opts.output.dir.join("camera.mp4"), clock.clone(), opts.hardware) {
                 Ok(r) => Some(r),
                 Err(e) => {
+                    log::warn!(target: "screencraft", "camera recorder could not start");
                     eprintln!("[screencraft] camera not recorded: {e}");
                     None
                 }

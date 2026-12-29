@@ -1641,8 +1641,11 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     let mut c = std::process::Command::new("open");
     #[cfg(target_os = "windows")]
     let mut c = {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
         let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]);
+        // Opening a folder or URL from a GUI process can otherwise flash a console.
+        c.creation_flags(CREATE_NO_WINDOW).args(["/C", "start", ""]);
         c
     };
     #[cfg(all(unix, not(target_os = "macos")))]

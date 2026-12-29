@@ -93,7 +93,10 @@ pub(super) fn open(ctx: &egui::Context, snapshot: Snapshot) -> io::Result<mpsc::
                     let _ = tx.send(command);
                 }
                 Ok(None) => {}
-                Err(error) => eprintln!("ScreenCraft tray menu: {error}"),
+                Err(error) => {
+                    log::warn!(target: "screencraft", "tray menu failed, {:?}, OS code {:?}", error.kind(), error.raw_os_error());
+                    eprintln!("ScreenCraft tray menu: {error}");
+                }
             }
             // Wake a hidden recorder on dismissal, too, so it can retire the receiver.
             drop(tx);

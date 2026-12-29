@@ -6,6 +6,7 @@ license.workspace = true
 description = "Recording session, project packages and media sources for ScreenCraft"
 
 [dependencies]
+log = "0.4"
 screencraft-core = { path = "../core" }
 screencraft-encode = { path = "../encode" }
 screencraft-audio = { path = "../audio" }

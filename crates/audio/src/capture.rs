@@ -9,6 +9,16 @@ pub enum Source {
     System,
 }
 
+/// Backend error descriptions can include device names. Keep them out of persistent logs.
+pub fn stream_error_kind(error: &cpal::StreamError) -> &'static str {
+    match error {
+        cpal::StreamError::DeviceNotAvailable => "device unavailable",
+        cpal::StreamError::StreamInvalidated => "stream invalidated",
+        cpal::StreamError::BufferUnderrun => "buffer underrun or overrun",
+        cpal::StreamError::BackendSpecific { .. } => "audio backend failure",
+    }
+}
+
 /// A block as the device delivered it.
 #[derive(Debug)]
 pub struct AudioBlock {
@@ -133,7 +143,10 @@ fn build(
                         data: data.iter().map(|&s| conv(s)).collect(),
                     });
                 },
-                move |e| eprintln!("audio stream error ({source:?}): {e}"),
+                move |e| {
+                    log::warn!(target: "screencraft", "audio input {source:?}, {}", stream_error_kind(&e));
+                    eprintln!("audio stream error ({source:?}): {e}");
+                },
                 None,
             )
         }};

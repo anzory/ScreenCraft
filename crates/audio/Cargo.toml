@@ -6,6 +6,7 @@ license.workspace = true
 description = "Microphone and system-audio capture with timestamp alignment for ScreenCraft"
 
 [dependencies]
+log = "0.4"
 cpal = "0.17"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

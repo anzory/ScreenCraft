@@ -384,6 +384,7 @@ impl Listener {
                 };
                 let result = run();
                 if let Err(e) = &result {
+                    log::error!(target: "screencraft", "local recording control unavailable, {:?}, OS code {:?}", e.kind(), e.raw_os_error());
                     eprintln!("ScreenCraft local recording control unavailable: {e}");
                 }
                 result

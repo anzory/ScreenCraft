@@ -133,6 +133,7 @@ fn hook_loop(ready: std::sync::mpsc::Sender<u32>) {
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), module.map(Into::into), 0);
         let _ = ready.send(GetCurrentThreadId());
         let Ok(hook) = hook else {
+            log::warn!(target: "screencraft", "keyboard hook unavailable");
             eprintln!("[screencraft] keyboard hook unavailable");
             return;
         };

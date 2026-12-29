@@ -46,7 +46,10 @@ impl AudioPlayback {
             }
             sh.consumed.fetch_add(n, Ordering::Relaxed);
         };
-        let err = |e| eprintln!("[screencraft] audio output error: {e}");
+        let err = |e| {
+            log::warn!(target: "screencraft", "audio output, {}", screencraft_audio::capture::stream_error_kind(&e));
+            eprintln!("[screencraft] audio output error: {e}");
+        };
         let stream = match conf.sample_format() {
             cpal::SampleFormat::F32 => {
                 let fill = fill;
