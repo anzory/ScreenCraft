@@ -72,11 +72,15 @@ Section "ScreenCraft"
   File "/oname=screencraft-desktop.exe" "${DESKTOP_PATH}"
   File "/oname=screencraft-stream.exe" "${STREAM_PATH}"
   File "/oname=screencraft-bench.exe" "${BENCH_PATH}"
+  ; A connected MCP client can still have the shared runtime mapped.
+  ; NSIS preserves these DLL timestamps, so skip the same runtime on upgrade.
+  SetOverwrite ifdiff
   File "${CRT_PATH}\vcruntime140.dll"
   File "${CRT_PATH}\msvcp140.dll"
   !if /FileExists "${CRT_PATH}\vcruntime140_1.dll"
     File "${CRT_PATH}\vcruntime140_1.dll"
   !endif
+  SetOverwrite on
   File "..\LICENSE"
   File "..\THIRD-PARTY-NOTICES.md"
   File "/oname=ScreenCraft.ico" "${ICON_PATH}"
