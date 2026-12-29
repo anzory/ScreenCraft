@@ -1,11 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 Stable
+
+Local Windows x64 release for the anzory fork, superseding 0.5.0-rc.2.
+Before upgrading, stop any recording or stream and let it finish saving.
+Choose **Exit ScreenCraft** in the tray when available, disconnect MCP clients
+using the CLI, and update the app and CLI together before reconnecting.
 
 - The [Windows system tray](README.md#windows-system-tray) adds recorder, screenshot,
   live output and project shortcuts. Choose when to hide the recorder and whether
   to start with Windows. Sign-in startup is off by default. MCP recordings and live
   streams keep visible controls.
+- **Settings…** opens from the tray and stays within the Windows monitor work
+  area above the taskbar.
+- The Windows app starts without a console and writes bounded local startup,
+  shutdown and diagnostic logs under `%LOCALAPPDATA%\ScreenCraft\Logs`.
 - The [Windows MCP CLI](mcp/README.md#windows-app-controls) lists all 29 tools
   even with the app closed. Use `get_app_status`, `launch_app` and `show_panel`
   to check, launch or show the recorder without changing recording permissions.
@@ -41,8 +50,8 @@ the MCP CLI together, then reconnect the MCP client.
 
 ## 0.5.0-rc.1
 
-Local release candidate for the anzory fork on Windows x64. See the [package
-names and installation instructions](README.md#windows-x64-release-candidate).
+Local release candidate for the anzory fork on Windows x64. The installer and
+portable ZIP were versioned for 0.5.0-rc.1.
 
 - **Native MCP.** The installed CLI provides optional desktop capture controls,
   screenshots, recording markers, and editable guided variants with rendered

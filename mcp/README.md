@@ -14,8 +14,12 @@ recording belongs to the desktop app and continues between calls and if the clie
 
 ## Windows
 
-The [fork's Windows x64 release candidate](../README.md#windows-x64-release-candidate)
+The [fork's Windows x64 Stable release](../README.md#windows-x64-stable)
 ships the CLI beside ScreenCraft in both the per-user installer and portable ZIP.
+Before upgrading, quit the app with **Exit ScreenCraft** from the tray when
+available and disconnect clients using the old CLI. Replace the app and CLI
+together, then reconnect the clients.
+
 Register the installed CLI in Codex from PowerShell.
 
 ```powershell
@@ -36,9 +40,9 @@ With the desktop app closed, ask Codex to call `list_bench_scenarios`, run
 For the optional synthetic video check, select `audio_mjpeg`. Both scenarios
 run without recorder or stream permission.
 
-For desktop capture with **0.5.0-rc.2**, open ScreenCraft manually and enable
-**Allow agent recording** on the recorder bar. With the Windows
-development build you can also use the [app controls](#windows-app-controls).
+For desktop capture with **0.5.0 Stable**, open ScreenCraft manually or use the
+[app controls](#windows-app-controls), then enable **Allow agent recording**
+on the recorder bar or in the tray.
 Both [private desktop connections](#private-desktop-on-windows) and
 [live profiles](#live-output) require separate grants.
 
@@ -52,7 +56,7 @@ codex mcp add screencraft -- (Resolve-Path .\target\release\screencraft-cli.exe)
 
 ### Windows app controls
 
-Use the desktop app and CLI from the same **Windows development build** in
+Use the desktop app and CLI from the same **Windows 0.5.0 Stable** package in
 one directory. Reconnect your MCP client after replacing the CLI. This CLI
 always lists **29 tools**, even when ScreenCraft is closed or agent recording
 is off. It checks support and access when you call a tool. Listing tools
@@ -126,8 +130,8 @@ why. Retrieve the latest result before starting another run or disconnecting.
 
 ## Recording
 
-The **Windows development CLI** keeps its [tool list](#windows-app-controls)
-fixed. The **Windows 0.5.0-rc.2, macOS and Linux CLIs** adjust the list to
+The **Windows 0.5.0 Stable CLI** keeps its [tool list](#windows-app-controls)
+fixed. The **macOS and Linux CLIs** adjust the list to
 the running app and notify clients when it changes. When the app is closed
 or access is off, those CLIs still list the three basic recording commands.
 An incompatible protocol hides desktop commands on those CLIs. Installed
@@ -271,7 +275,7 @@ depends on the desktop environment. Windows and macOS request exclusion of the
 recorder window from screen capture. On Linux the bar can appear in a recording
 of the entire display.
 
-On the Windows development branch, a hidden recorder reappears for the countdown.
+On Windows 0.5.0 Stable, a hidden recorder reappears for the countdown.
 The tray cannot hide an MCP recording or a live stream. Clearing **Allow agent
 recording** on the panel, in settings or in the Windows tray cancels an MCP
 countdown, stops and saves an active MCP recording and ends agent streams.

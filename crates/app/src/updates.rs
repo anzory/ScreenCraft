@@ -14,8 +14,9 @@ const ALLOWED_PREFIX: &str = "https://screencraft.mdnlabs.dev/";
 const ALLOWED_FALLBACK: &str = "https://getscreencraft.pages.dev/";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The upstream feed cannot offer upgrades for a fork release candidate.
-pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows")) && env!("CARGO_PKG_VERSION_PRE").is_empty();
+/// The upstream feed distributes a different Windows build. Keep it disabled
+/// for the fork even when a release no longer has a prerelease suffix.
+pub const SUPPORTED: bool = cfg!(target_os = "macos") && env!("CARGO_PKG_VERSION_PRE").is_empty();
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -58,6 +59,9 @@ pub fn newer(latest: &str, current: &str) -> bool {
 
 pub fn fetch() -> UpdateInfo {
     let current = VERSION.to_string();
+    if !SUPPORTED {
+        return UpdateInfo { current, ..Default::default() };
+    }
     let mut last = String::new();
     let mut body = None;
     for url in MANIFEST_URLS {
@@ -179,6 +183,15 @@ pub fn download(url: &str, version: &str, progress: &dyn Fn(f32)) -> Result<std:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_fork_does_not_offer_upstream_updates() {
+        assert!(!SUPPORTED);
+        let info = fetch();
+        assert_eq!(info.current, VERSION);
+        assert!(!info.available && info.error.is_none() && info.download.is_empty());
+    }
 
     #[test]
     fn compares_versions() {

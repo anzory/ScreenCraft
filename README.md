@@ -14,13 +14,13 @@
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-native-0EA5C6?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <img alt="Version 0.5.0-rc.2" src="https://img.shields.io/badge/version-0.5.0--rc.2-5b6ee1?style=flat-square">
-  <img alt="Windows release candidate" src="https://img.shields.io/badge/Windows-release%20candidate-d69e2e?style=flat-square">
+  <img alt="Version 0.5.0" src="https://img.shields.io/badge/version-0.5.0-5b6ee1?style=flat-square">
+  <img alt="Windows Stable" src="https://img.shields.io/badge/Windows-stable-2f855a?style=flat-square">
   <img alt="Pure Rust engines" src="https://img.shields.io/badge/engines-Rust%20%2B%20wgpu-2f9a72?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="#windows-x64-release-candidate"><b>Windows x64 release candidate</b></a> ·
+  <a href="#windows-x64-stable"><b>Windows x64 Stable</b></a> ·
   <a href="mcp/README.md#windows">Codex setup</a> ·
   <a href="https://screencraft.mdnlabs.dev">Upstream website</a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -117,18 +117,24 @@ software codecs are deterministic. ScreenCraft bundles **no H.264 codec**; see [
 
 ## Install
 
-### Windows x64 release candidate
+### Windows x64 Stable
 
-ScreenCraft 0.5.0-rc.2 is a local Windows 10 and 11 x64 release candidate from
+ScreenCraft 0.5.0 Stable is a local Windows 10 and 11 x64 release from
 the [anzory/ScreenCraft fork](https://github.com/anzory/ScreenCraft). Get the
 files from the local release handoff. The upstream website serves upstream builds.
-The release candidate has the upstream update check disabled.
+The fork's Windows packages have the upstream update check disabled.
 
 | File | Use |
 | --- | --- |
-| `ScreenCraft-0.5.0-rc.2-Windows-x64.exe` | Per-user installer. The default destination is `%LOCALAPPDATA%\Programs\ScreenCraft`. SmartScreen may warn about the unsigned installer. |
-| `ScreenCraft-0.5.0-rc.2-Windows-x64-Portable.zip` | Extract all files into one directory and run `screencraft.exe` there. |
+| `ScreenCraft-0.5.0-Windows-x64.exe` | Per-user installer. The default destination is `%LOCALAPPDATA%\Programs\ScreenCraft`. SmartScreen may warn about the unsigned installer. |
+| `ScreenCraft-0.5.0-Windows-x64-Portable.zip` | Extract all files into one directory and run `screencraft.exe` there. |
 | `SHA256SUMS.txt` | Compare the package hashes against the results from PowerShell's `Get-FileHash -Algorithm SHA256`. |
+
+Before upgrading from 0.5.0-rc.2, stop any recording or live stream and let
+ScreenCraft finish saving. Choose **Exit ScreenCraft** in the system tray if
+the running version has a tray icon, or quit from the recorder. Disconnect MCP
+clients using the CLI before replacing the files. Update the desktop app and CLI
+together, then reconnect the clients.
 
 Both packages include the native CLI, publisher, private desktop demo, synthetic
 benchmark helper and app-local x64 Visual C++ runtime. The live publisher runs
@@ -140,6 +146,7 @@ without Python or an external FFmpeg executable.
   screen rectangle, including overlapping windows.
 - Set up the installed CLI in Codex for capture controls, screenshots, markers,
   guided exports and synthetic checks. Recording requires explicit app permission.
+  The Windows CLI lists [29 MCP tools](mcp/README.md#windows-app-controls).
   Check `get_capture_setup` before recording. Start and status return the
   [recording geometry](mcp/README.md#recording-geometry) resolved at startup.
   The synthetic Windows bench works while the app is closed and uses generated
@@ -164,7 +171,7 @@ packaging.
 powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -ReleaseDir dist
 ```
 
-This creates a new `dist\0.5.0-rc.2` directory with both packages and
+This creates a new `dist\0.5.0` directory with both packages and
 `SHA256SUMS.txt`. Choose a different parent directory to keep multiple builds.
 
 ### Upstream macOS downloads
@@ -254,9 +261,6 @@ open as they are.
 
 ### Windows system tray
 
-These features are in the Windows development branch. The packaged **0.5.0-rc.2**
-release candidate predates them.
-
 Click the ScreenCraft icon near the clock to show or hide the recorder. Hover for
 the capture source and status. The badge is white when idle, red for recording,
 green for streaming, orange for both and yellow when the recorder needs attention.
@@ -270,7 +274,9 @@ Once a manual recording starts, you can hide the recorder without stopping it. M
 and live streams require visible controls. A recording started from the hidden recorder
 shows the countdown and normally returns to the tray after saving, without opening the editor.
 
-Right-click and choose **Settings…** to change these defaults.
+Right-click and choose **Settings…** to change these defaults. The settings
+window opens from the tray and fits within the monitor's work area above the
+taskbar.
 
 - Under **System tray**, minimizing hides the recorder and closing an idle recorder
   quits. Enable **Close the recorder to the tray** to keep it running. You can also
