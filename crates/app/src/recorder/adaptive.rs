@@ -219,7 +219,7 @@ impl Recorder {
             let response = if selected && self.mode == Mode::Window && mode == Mode::Window {
                 if self.selected_window().is_some_and(|w| w.minimized) {
                     response.on_hover_text(format!("{} · Restore before capture", self.window_title))
-                } else if let Some(warning) = self.mode.capture_warning() {
+                } else if let Some(warning) = self.mode.capture_warning(self.device_audio(prefs).unwrap_or(DeviceAudio::Off)) {
                     response.on_hover_text(format!("{}\n{warning}", self.window_title))
                 } else {
                     response.on_hover_text(self.window_title.as_str())
@@ -283,7 +283,11 @@ impl Recorder {
             (true, true) => "Microphone",
             (true, false) => prefs.microphone_name.as_str(),
         };
-        let system = if prefs.system_audio {
+        let app_audio = self.app_audio_selected(prefs);
+        let system_enabled = self.device_audio(prefs) == Ok(DeviceAudio::System);
+        let system = if app_audio {
+            "App only"
+        } else if system_enabled {
             "Sys on"
         } else {
             "Sys off"
@@ -311,7 +315,7 @@ impl Recorder {
             (
                 "audio",
                 system,
-                prefs.system_audio,
+                system_enabled || app_audio,
                 MenuKind::Sys,
                 crate::live::Input::Sys,
                 system_level,
@@ -339,6 +343,7 @@ impl Recorder {
             });
             if response
                 .on_hover_text(match menu {
+                    MenuKind::Sys if app_audio => "Selected app and child processes, including other tabs",
                     MenuKind::Sys if enabled => "System audio on",
                     MenuKind::Sys => "System audio off",
                     MenuKind::Camera if !enabled => "Camera off",

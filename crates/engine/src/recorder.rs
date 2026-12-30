@@ -26,12 +26,41 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// Exactly one source may feed the project's device-audio track. An application
+/// selection must never open the default output loopback, including on failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceAudio {
+    Off,
+    System,
+    #[cfg(windows)]
+    Application(u32),
+}
+
+impl DeviceAudio {
+    pub fn enabled(self) -> bool { self != Self::Off }
+
+    pub fn scope(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::System => "system",
+            #[cfg(windows)]
+            Self::Application(_) => "application",
+        }
+    }
+
+    pub fn process_id(self) -> Option<u32> {
+        #[cfg(windows)]
+        if let Self::Application(pid) = self { return Some(pid); }
+        None
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RecordOptions {
     pub target: Target,
     pub fps: u32,
     pub max_long_side: Option<u32>,
-    pub system_audio: bool,
+    pub device_audio: DeviceAudio,
     pub microphone: bool,
     pub microphone_id: Option<String>,
     pub output: Package,
@@ -65,6 +94,8 @@ impl std::fmt::Debug for CameraSpec {
 /// Counters the UI can poll while recording.
 #[derive(Default)]
 pub struct LiveStats {
+    #[cfg(windows)]
+    pub application_audio_failed: Arc<std::sync::atomic::AtomicBool>,
     pub frames: AtomicU64,
     pub repeated_frames: AtomicU64,
     pub source_finished: std::sync::atomic::AtomicBool,
@@ -191,6 +222,8 @@ pub struct Recording {
     camera: Option<crate::camera_rec::CameraRecorder>,
     capturer: Box<dyn Capturer>,
     audio: Option<AudioCapture>,
+    #[cfg(windows)]
+    application_audio: Option<screencraft_audio::process::ProcessAudio>,
     tracker: Option<InputTracker>,
     ctl: Sender<Ctl>,
     worker: Option<JoinHandle<Result<WorkerResult, String>>>,
@@ -275,15 +308,27 @@ impl Recording {
         if private {
             // The producer owns the entire picture. Local input and audio
             // belong to a different desktop and must never be attached.
-            opts.system_audio = false;
+            opts.device_audio = DeviceAudio::Off;
             opts.microphone = false;
             opts.microphone_id = None;
             opts.camera = None;
         }
         if camera_only {
             // nothing plays "on the computer" in a talking-head video
-            opts.system_audio = false;
+            opts.device_audio = DeviceAudio::Off;
         }
+        #[cfg(windows)]
+        let application = match opts.device_audio {
+            DeviceAudio::Application(pid) => {
+                let Target::Window(id) = opts.target else {
+                    return Err("Application audio requires a selected window".into());
+                };
+                screencraft_capture::monitors::validate_window(id, Some(pid))?;
+                screencraft_audio::process::check_support()?;
+                Some((id, pid))
+            }
+            _ => None,
+        };
         if !stream_only { std::fs::create_dir_all(&opts.output.dir).map_err(|e| e.to_string())?; }
         let clock = Clock::start();
         let stop_time = Arc::new(OnceLock::new());
@@ -313,7 +358,7 @@ impl Recording {
             target: opts.target.clone(),
             fps: opts.fps,
             max_long_side: opts.max_long_side,
-            system_audio: opts.system_audio,
+            system_audio: opts.device_audio == DeviceAudio::System,
         };
         // Pin the owner before opening WGC. If it disappears we must never
         // fall back to logging the desktop or a new window reusing its HWND.
@@ -354,7 +399,26 @@ impl Recording {
                 }
             }
         });
-        let want_loopback = opts.system_audio && !info.provides_system_audio;
+        #[cfg(windows)]
+        let application_audio = if let Some((id, pid)) = application {
+            if info.provides_system_audio || info.source_pixels.and_then(|p| p.window_id) != Some(id) {
+                capturer.stop();
+                return Err("Application audio requires an isolated window source".into());
+            }
+            // Revalidate after both asynchronous operations. A stale HWND must
+            // never select another application's audio or a system-wide mix.
+            let open = || {
+                screencraft_capture::monitors::validate_window(id, Some(pid))?;
+                let stream = screencraft_audio::process::ProcessAudio::start(pid, clock.clone(), a_std_tx.clone())?;
+                screencraft_capture::monitors::validate_window(id, Some(pid))?;
+                Ok::<_, String>(stream)
+            };
+            match open() {
+                Ok(stream) => Some(stream),
+                Err(error) => { capturer.stop(); return Err(error); }
+            }
+        } else { None };
+        let want_loopback = opts.device_audio == DeviceAudio::System && !info.provides_system_audio;
         let audio = if opts.microphone || want_loopback {
             let cfg = CaptureConfig {
                 microphone: opts.microphone_id.clone(),
@@ -386,7 +450,7 @@ impl Recording {
         video.keyint = (opts.fps / 2).max(1);
         video.hardware = opts.hardware;
         video.effort = Effort::Fast;
-        let wants_system = opts.system_audio;
+        let wants_system = opts.device_audio.enabled();
         let wants_mic = opts.microphone;
         let mut audio_cfg = Vec::new();
         let mut tracks = Tracks { system: None, mic: None };
@@ -414,7 +478,11 @@ impl Recording {
             (Some(exporter), encoder_name)
         };
 
-        let stats = Arc::new(LiveStats::default());
+        let stats = Arc::new(LiveStats {
+            #[cfg(windows)]
+            application_audio_failed: application_audio.as_ref().map(|s| s.failure_flag()).unwrap_or_default(),
+            ..Default::default()
+        });
         let first_frame = Arc::new(Mutex::new(None));
         let live = Arc::new(LiveFeed::default());
         let (ctl_tx, ctl_rx) = unbounded::<Ctl>();
@@ -449,6 +517,8 @@ impl Recording {
             camera,
             capturer,
             audio,
+            #[cfg(windows)]
+            application_audio,
             tracker,
             ctl: ctl_tx,
             worker: Some(worker),
@@ -526,6 +596,8 @@ impl Recording {
     }
 
     fn abort(&mut self) -> Result<(), String> {
+        #[cfg(windows)]
+        drop(self.application_audio.take());
         if let Some(c) = self.camera.take() {
             let _ = c.finish(0);
             let _ = std::fs::remove_file(self.opts.output.dir.join("camera.mp4"));
@@ -550,6 +622,8 @@ impl Recording {
         if self.stream_only { return Err("A stream-only capture has no project".into()); }
         // Stopping the capture backend may close its frame channel before the Stop command.
         let end_ns = *self.stop_time.get_or_init(|| self.clock.now_ns());
+        #[cfg(windows)]
+        drop(self.application_audio.take());
         self.capturer.stop();
         if let Some(a) = self.audio.take() {
             a.stop();
@@ -571,7 +645,7 @@ impl Recording {
 
         let (mut sys_track, mut mic_track) = (None, None);
         let mut next = 0u32;
-        if self.opts.system_audio {
+        if self.opts.device_audio.enabled() {
             sys_track = Some(next);
             next += 1;
         }
@@ -583,7 +657,7 @@ impl Recording {
             width: self.info.width,
             height: self.info.height,
             bounds: self.info.bounds,
-            has_system_audio: self.opts.system_audio,
+            has_system_audio: self.opts.device_audio.enabled(),
             has_microphone: self.opts.microphone,
             system_track: sys_track,
             mic_track,

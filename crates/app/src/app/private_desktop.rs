@@ -238,7 +238,7 @@ mod tests {
             assert!(panel.check(&area).is_err());
             assert!(panel.check(&Request::ListWindows(screencraft_control::ListWindowsParams { query: None })).is_err());
             assert!(panel.check(&Request::SetCaptureWindow(screencraft_control::CaptureWindow {
-                window_id: 7, process_id: Some(11),
+                window_id: 7, process_id: Some(11), application_audio_only: true,
             })).is_err());
             assert!(panel.check(&Request::Status).is_ok());
             assert!(panel
@@ -354,10 +354,10 @@ mod tests {
             assert_eq!(png.get_pixel(x, 350).0, [22, 163, 148]);
         }
         let mut options = rec.build_options(&prefs, false).unwrap();
-        assert!(!options.microphone && !options.system_audio && options.camera.is_none());
+        assert!(!options.microphone && !options.device_audio.enabled() && options.camera.is_none());
         // Guard the engine even if a future caller passes stale input flags.
         options.microphone = true;
-        options.system_audio = true;
+        options.device_audio = screencraft_engine::DeviceAudio::System;
         options.hardware = screencraft_encode::HwPreference::Software;
         let mut recording = Recording::start(options).unwrap();
         let first = recording.latest_frame().unwrap();

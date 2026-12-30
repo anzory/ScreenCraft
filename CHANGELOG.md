@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- In Windows **Window** mode, **Selected app only** records the sound of the
+  window's process and its children on Windows build 20348 or later. The same
+  selection applies to live outputs that support audio. The microphone remains
+  independent. Failure never switches capture to all applications.
+- MCP reports `audio_scope` and `audio_process_id`. With device audio enabled,
+  `set_capture_window` accepts `application_audio_only: true` together with the
+  window ID and process ID. This restriction leaves saved preferences unchanged.
 - On Windows, **Window** uses Windows Graphics Capture for recordings, streams,
   previews and screenshots. It follows the selected window behind other apps.
   If Windows refuses capture, ScreenCraft reports the error and never switches

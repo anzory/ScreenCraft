@@ -18,7 +18,7 @@ fn main() {
         target: Target::Display(None),
         fps: 30,
         max_long_side: Some(1920),
-        system_audio: system,
+        device_audio: if system { screencraft_engine::DeviceAudio::System } else { screencraft_engine::DeviceAudio::Off },
         microphone: mic,
         microphone_id: None,
         output: package.clone(),

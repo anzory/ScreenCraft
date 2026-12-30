@@ -5714,6 +5714,8 @@ dependencies = [
  "cpal",
  "log",
  "symphonia",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

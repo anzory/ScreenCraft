@@ -188,7 +188,9 @@ impl Live {
             });
         }
         // system-audio meter: only while the bar is showing and the input is on
-        let want_sys = prefs.system_audio && phase == Phase::Idle && !parked;
+        // DXGI never supplies audio. Do not start a desktop image capture to
+        // probe an idle meter on Windows, especially with an isolated window.
+        let want_sys = !cfg!(windows) && prefs.system_audio && phase == Phase::Idle && !parked;
         if !want_sys {
             self.sys_failed = false;
             if let Some(mut c) = self.sys.take() {

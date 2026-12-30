@@ -259,7 +259,7 @@ mod tests {
                 target: screencraft_capture::Target::Display(None),
                 fps: 30,
                 max_long_side: None,
-                system_audio: false,
+                device_audio: screencraft_engine::DeviceAudio::Off,
                 microphone: false,
                 microphone_id: None,
                 output: package.clone(),

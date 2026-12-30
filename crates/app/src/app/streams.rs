@@ -475,7 +475,13 @@ impl App {
                     if self.rec.mode.is_private() {
                         ui.label("Private desktop · video only. Local camera, audio and cursor overlays are disabled.");
                     } else if cfg!(windows) && self.rec.mode == Mode::Window {
-                        ui.label("Follows the selected window. Minimizing freezes the image. System audio includes other apps.");
+                        ui.label("Follows the selected window. Minimizing freezes the image.");
+                        match self.rec.device_audio(&self.prefs) {
+                            Ok(audio) if audio.process_id().is_some() => { ui.label("Audio from the selected app and its child processes, including other tabs."); }
+                            Ok(audio) if audio.enabled() => { ui.label("System audio includes other apps."); }
+                            Err(message) => { ui.label(message); }
+                            _ => {}
+                        }
                     } else {
                         ui.label("Uses the recorder’s selected source and inputs.");
                     }

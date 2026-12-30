@@ -145,6 +145,30 @@ fn wgc_package_and_loopback() {
     assert_eq!(setup.capture_behavior.as_deref(), Some("window"));
     assert_eq!(setup.occlusion_sensitive, Some(false));
     assert!(setup.source_error.is_none(), "{:?}", setup.source_error);
+    // Validate the actual HWND/PID binding without opening a device. The
+    // recording below still uses only the synthetic tone.
+    if screencraft_audio::process::check_support().is_ok() {
+        let isolated = crate::prefs::Prefs {
+            application_audio: true,
+            system_audio: false,
+            microphone: false,
+            camera: false,
+            ..prefs.clone()
+        };
+        let selected = panel.capture_setup(&isolated);
+        assert_eq!(selected.audio_scope.as_deref(), Some("application"));
+        assert_eq!(selected.audio_process_id, Some(pid));
+        assert!(selected.source_error.is_none());
+        assert_eq!(
+            panel.build_options(&isolated, true).unwrap().device_audio,
+            screencraft_engine::DeviceAudio::Application(pid)
+        );
+        panel.window_pid = Some(std::process::id());
+        assert!(panel.capture_setup(&isolated).source_error.is_some());
+        assert!(panel.build_options(&isolated, true).is_err());
+        panel.window_pid = Some(pid);
+        println!("Application audio follows the fixture PID and rejects a different owner");
+    }
     let scratch = Scratch(
         Package::create_in(&std::env::temp_dir(), &uuid::Uuid::new_v4().to_string()).unwrap(),
     );
@@ -154,7 +178,7 @@ fn wgc_package_and_loopback() {
             target: target.clone(),
             fps: 15,
             max_long_side: None,
-            system_audio: true,
+            device_audio: screencraft_engine::DeviceAudio::System,
             microphone: false,
             microphone_id: None,
             output: scratch.0.clone(),
@@ -166,7 +190,16 @@ fn wgc_package_and_loopback() {
     )
     .unwrap();
     let mut sessions = Sessions::default();
-    sessions.started(0., capture(&target, None, 15, rec.info()));
+    sessions.started(
+        0.,
+        capture(
+            &target,
+            None,
+            15,
+            rec.info(),
+            screencraft_engine::DeviceAudio::System,
+        ),
+    );
     panel.phase = Phase::Recording;
     let check = |expected: Option<(i32, i32, u32, u32)>| {
         let status = sessions.control_status(&panel);

@@ -79,6 +79,17 @@ Cursor and camera-motion settings:
   ScreenCraft reports an error without switching to desktop pixels.
   **0.5.0 Stable still records a fixed desktop rectangle.** Keep the window in place
   and uncovered when using that release.
+- To capture one application's sound in the Windows development build, choose
+  **Window**, select the window, then open the audio menu and choose **Selected app only**.
+  Windows [process loopback](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)
+  requires build 20348 or later. It includes the owning process and its children,
+  so other tabs or windows sharing those processes can be audible. Audio rendered
+  by an unrelated helper process may be absent. Toggle the microphone separately.
+  The selected source feeds both recording and audio-capable live outputs.
+  The editor uses the existing device-audio track. If capture fails, ScreenCraft
+  stops without switching to all applications.
+  Switching to a display or area with **App only** selected leaves device audio off.
+  Choose **System audio** explicitly to capture all applications again.
 - In **Area**, drag to select a rectangle. Press **Esc**, right-click or choose **Cancel**
   to dismiss the picker. Switching to another window also cancels the drag. After selection,
   press **Esc** in the idle recorder to clear the rectangle. Choose a new area before recording.
@@ -146,7 +157,7 @@ benchmark helper and app-local x64 Visual C++ runtime. The live publisher runs
 without Python or an external FFmpeg executable.
 
 - Use the recorder and editor for display, window, area or camera capture and
-  editable projects. Windows screen capture uses DXGI Desktop Duplication and
+  editable projects. In 0.5.0 Stable, screen capture uses DXGI Desktop Duplication and
   system audio uses WASAPI loopback. Ordinary window capture records the visible
   screen rectangle, including overlapping windows.
 - Set up the installed CLI in Codex for capture controls, screenshots, markers,

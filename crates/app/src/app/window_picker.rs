@@ -49,6 +49,9 @@ fn list(rec: &Recorder, query: &str) -> WindowList {
 }
 
 fn lookup(windows: &[WindowInfo], target: CaptureWindow) -> Result<&WindowInfo, &'static str> {
+    if target.application_audio_only && target.process_id.unwrap_or(0) == 0 {
+        return Err("Use the process_id from list_windows for application audio.");
+    }
     windows
         .iter()
         .find(|w| {
@@ -111,10 +114,10 @@ impl App {
                     }
                     Request::SetCaptureWindow(target) if self.can_select_window() => {
                         match lookup(self.rec.windows(), target).cloned() {
-                            Ok(w) => {
-                                self.rec.select_window(&w);
-                                Reply::Setup(self.rec.capture_setup(&self.prefs))
-                            }
+                            Ok(w) => match self.rec.select_agent_window(&w, &self.prefs, target.application_audio_only) {
+                                Ok(()) => Reply::Setup(self.rec.capture_setup(&self.prefs)),
+                                Err(e) => Reply::Error(e),
+                            },
                             Err(e) => Reply::Error(e.into()),
                         }
                     }
@@ -481,7 +484,9 @@ mod tests {
         let target = CaptureWindow {
             window_id: 3,
             process_id: Some(103),
+            application_audio_only: false,
         };
+        assert!(lookup(rec.windows(), CaptureWindow { application_audio_only:true, process_id:None, ..target }).is_err());
         let w = lookup(rec.windows(), target).unwrap().clone();
         rec.select_window(&w);
         let windows = &mut rec.sources.as_mut().unwrap().as_mut().unwrap().windows;
@@ -493,6 +498,31 @@ mod tests {
         assert!(rec.selected_window().is_none());
         assert!(!list(&rec, "").windows.iter().any(|w| w.selected));
         assert!(lookup(&[], target).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn agent_can_narrow_audio_without_unmuting_or_persisting_it() {
+        use screencraft_engine::DeviceAudio;
+        let mut rec = recorder(&egui::Context::default());
+        let mut prefs = Prefs { system_audio: false, ..Default::default() };
+        let w = sample(3, false);
+        assert!(rec.select_agent_window(&w, &prefs, true).is_err());
+        assert!(rec.window.is_none());
+        assert_eq!(rec.device_audio(&prefs), Ok(DeviceAudio::Off));
+        prefs.system_audio = true;
+        let result = rec.select_agent_window(&w, &prefs, true);
+        if screencraft_audio::process::check_support().is_err() {
+            assert!(result.is_err() && rec.window.is_none());
+            return;
+        }
+        result.unwrap();
+        assert_eq!(rec.device_audio(&prefs), Ok(DeviceAudio::Application(103)));
+        rec.select_agent_window(&sample(5, false), &prefs, false).unwrap();
+        assert_eq!(rec.device_audio(&prefs), Ok(DeviceAudio::Application(105)));
+        rec.mode = Mode::Area;
+        assert_eq!(rec.device_audio(&prefs), Ok(DeviceAudio::Off));
+        assert!(prefs.system_audio && !prefs.application_audio);
     }
 
     #[test]

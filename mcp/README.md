@@ -148,7 +148,7 @@ With any CLI, apps that predate capability discovery support only
 | `list_displays()` | Lists available displays with `display_id`, `name`, `width`, `height` in physical pixels, and `is_primary`. |
 | `set_capture_area(display_id, x, y, width, height)` | Selects Area mode while idle and returns the selected rectangle. The recorder previews it before capture. |
 | `list_windows(query?)` | Lists windows with their IDs, app names, titles, state and global logical bounds. Windows and macOS. |
-| `set_capture_window(window_id, process_id?)` | Selects Window mode while idle and returns the capture setup. Windows and macOS. |
+| `set_capture_window(window_id, process_id?, application_audio_only?)` | Selects Window mode while idle and returns the capture setup. Process audio is Windows-only. |
 | `start_recording()` | Waits for the countdown and first captured frame, then returns `recording_id` and the session's `capture` details. Repeated starts share the active session. |
 | `get_recording_status()` | Returns `state`, `recording_id`, `duration_ms` and the active session's `capture` when available. States are `idle`, `countdown`, `starting`, `recording` and `finishing`. |
 | `export_marker_screenshots(project_path?, marker_indices?, offset_ms?, format?)` | Saves frames from an open project and a JSON manifest. Windows and macOS. |
@@ -185,6 +185,33 @@ a minimized source in `source_error`, restore the window manually before capture
 and check `get_capture_setup()` again. Both tools require **Allow agent recording**
 and are unavailable in private mode.
 
+### Application audio on Windows
+
+The development build supports process loopback on Windows build 20348 or later.
+With device audio already enabled, take both IDs from the same `list_windows`
+entry. For example, a request to restrict device audio to a selected process tree
+can use these arguments.
+
+```json
+{"window_id": 42, "process_id": 1234, "application_audio_only": true}
+```
+
+Before starting, check `source_error`, `audio_scope` and `audio_process_id` in
+the result and in `get_capture_setup`. If isolation is required, proceed only
+when the scope is `application` and the PID matches. Older versions can omit
+these fields. During recording, check the same fields under `capture` in
+`get_recording_status`. The selection also applies to audio-capable streams.
+
+- `application` includes the window owner and its child processes. Other tabs
+  in that tree can be audible. A process that plays nothing can produce silence.
+- `system` includes all applications on the output device. `off` disables device
+  audio. The legacy `system_audio` flag is true for either enabled scope.
+- The microphone has its own setting. Turning off device audio leaves it untouched.
+- The optional restriction cannot turn audio on. Omission or false preserves
+  the current selection. The restriction follows subsequent window picks and
+  disables device audio on display/area capture until a local audio selection
+  or a restart. The request never changes saved audio preferences.
+
 ### Recording geometry
 
 Before calling `start_recording`, use `get_capture_setup` to check the selected
@@ -201,8 +228,8 @@ The development build uses Windows Graphics Capture (WGC) for `window` sources.
 With `capture_behavior: "window"` and `occlusion_sensitive: false`, moving or covering
 the selected window does not change the target. Separate dialog windows may be
 excluded. Resizing fits the image into a fixed video canvas. Minimizing holds the
-last picture while audio may continue. Closing the source ends capture. System
-audio remains system-wide. WGC failure never switches the source to a desktop crop.
+last picture while audio may continue. Closing the source ends capture. Check
+`audio_scope` separately. WGC failure never switches the source to a desktop crop.
 
 After the first frame, `capture` retains the source geometry at startup. Poll
 `get_recording_status` for current window bounds. In this example the window
@@ -213,6 +240,7 @@ started on a monitor left of the primary display at 150% scaling, then moved.
   "mode": "window",
   "window_id": 42,
   "window_title": "Editor",
+  "audio_scope": "system",
   "display_id": 2,
   "bounds": {
     "x": -2400, "y": -240, "width": 1920, "height": 1080,

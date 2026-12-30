@@ -1,6 +1,8 @@
 //! Recorder controls for the native window, compact HUD and MCP indicator.
 
 mod adaptive;
+#[cfg(all(test, windows))]
+mod application_audio_tests;
 #[cfg(test)]
 mod native_tests;
 use adaptive::idle_height;
@@ -17,7 +19,7 @@ use screencraft_capture::{DisplayInfo, Permissions, Sources, Target, WindowInfo}
 use screencraft_core::project::Rect as PRect;
 use screencraft_encode::HwPreference;
 use screencraft_engine::package::list_packages;
-use screencraft_engine::{Finished, LiveStats, Package, RecordOptions, Recording};
+use screencraft_engine::{DeviceAudio, Finished, LiveStats, Package, RecordOptions, Recording};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -82,9 +84,15 @@ impl Mode {
         }
     }
 
-    pub(crate) fn capture_warning(self) -> Option<String> {
+    pub(crate) fn capture_warning(self, audio: DeviceAudio) -> Option<String> {
         (cfg!(windows) && self == Mode::Window).then(|| {
-            "Windows Graphics Capture follows the window. Resizing preserves its aspect ratio within the fixed video size, adding black bars as needed. Minimizing pauses video updates while audio can continue. Closing the window ends capture. System audio includes other apps.".into()
+            let note = match audio {
+                DeviceAudio::System => "System audio includes other apps.",
+                DeviceAudio::Off => "Device audio is off.",
+                #[cfg(windows)]
+                DeviceAudio::Application(_) => "Application audio includes the window's process and its children. Other windows or tabs in those processes can be audible.",
+            };
+            format!("Windows Graphics Capture follows the window. Resizing preserves its aspect ratio within the fixed video size, adding black bars as needed. Minimizing pauses video updates while audio can continue. Closing the window ends capture. {note}")
         })
     }
 
@@ -141,11 +149,12 @@ impl Controller {
                         Cmd::Inspect(read) => read(current.as_mut()),
                         Cmd::Start(opts, live, window_title) => {
                             let target = opts.target.clone();
+                            let audio = opts.device_audio;
                             let fps = opts.fps;
                             let result = if live { Recording::start_live(opts) } else { Recording::start(opts) };
                             match result {
                                 Ok(rec) => {
-                                    let capture = crate::recording_sessions::capture(&target, window_title, fps, rec.info());
+                                    let capture = crate::recording_sessions::capture(&target, window_title, fps, rec.info(), audio);
                                     let started_at = Instant::now() - Duration::from_secs_f64(rec.elapsed_ms() / 1000.0);
                                     let _ = evt_tx.send(Evt::Started { stats: rec.stats.clone(), capture, encoder: rec.encoder().to_string(), started_at });
                                     current = Some(rec);
@@ -232,6 +241,8 @@ pub enum MenuAction {
     Mic(String, String),
     SysOff,
     SysOn,
+    #[cfg(windows)]
+    AppAudio,
     OpenProject(PathBuf),
     RevealFolder,
     ChooseFolder,
@@ -290,6 +301,10 @@ pub struct Recorder {
     pub display: Option<u32>,
     pub window: Option<u32>,
     pub(crate) window_pid: Option<u32>,
+    /// A client may narrow audio for this app session. Only an explicit local
+    /// audio selection or a restart clears that restriction.
+    #[cfg(windows)]
+    agent_app_audio: bool,
     pub window_title: String,
     /// The picked area in global logical points.
     pub area: Option<PRect>,
@@ -344,6 +359,8 @@ impl Recorder {
             display: None,
             window: None,
             window_pid: None,
+            #[cfg(windows)]
+            agent_app_audio: false,
             window_title: String::new(),
             area: None,
             parked: false,
@@ -483,6 +500,26 @@ impl Recorder {
         { self.private_source = None; }
     }
 
+    pub(crate) fn select_agent_window(&mut self, w: &WindowInfo, prefs: &Prefs, restrict: bool) -> Result<(), String> {
+        if restrict {
+            #[cfg(not(windows))]
+            return Err("Application audio is available only on Windows".into());
+            #[cfg(windows)]
+            {
+                if !prefs.system_audio && !prefs.application_audio {
+                    return Err("Device audio is off. Enable audio in ScreenCraft before requesting application audio.".into());
+                }
+                if w.process_id.unwrap_or(0) == 0 {
+                    return Err("The selected window has no audio process ID".into());
+                }
+                screencraft_audio::process::check_support()?;
+                self.agent_app_audio = true;
+            }
+        }
+        self.select_window(w);
+        Ok(())
+    }
+
     pub fn displays(&self) -> &[DisplayInfo] {
         match &self.sources {
             Some(Ok(s)) => &s.displays,
@@ -525,10 +562,36 @@ impl Recorder {
         })
     }
 
+    /// Keep a window-only preference silent on other sources, including after
+    /// restart when a previously chosen window cannot be restored.
+    pub(crate) fn device_audio(&self, prefs: &Prefs) -> Result<DeviceAudio, String> {
+        if self.mode.is_private() || self.mode == Mode::Camera {
+            return Ok(DeviceAudio::Off);
+        }
+        #[cfg(windows)]
+        if prefs.application_audio || (self.agent_app_audio && prefs.system_audio) {
+            if self.mode != Mode::Window { return Ok(DeviceAudio::Off); }
+            let pid = self.window_pid.filter(|&pid| pid != 0 && self.window.is_some())
+                .ok_or("Select a window before capturing application audio.")?;
+            screencraft_audio::process::check_support()?;
+            return Ok(DeviceAudio::Application(pid));
+        }
+        Ok(if prefs.system_audio { DeviceAudio::System } else { DeviceAudio::Off })
+    }
+
+    #[cfg(windows)]
+    fn app_audio_selected(&self, prefs: &Prefs) -> bool {
+        self.mode == Mode::Window && (prefs.application_audio || (self.agent_app_audio && prefs.system_audio))
+    }
+
+    #[cfg(not(windows))]
+    fn app_audio_selected(&self, _: &Prefs) -> bool { false }
+
     /// Everything needed to start, from the current selections.
     pub fn build_options(&self, prefs: &Prefs, live: bool) -> Result<RecordOptions, String> {
         let stamp = timestamp();
         let target = self.capture_target(prefs)?;
+        let device_audio = self.device_audio(prefs)?;
         let local = !target.private_desktop();
         // Recheck the source after the countdown, before creating a project directory.
         if !local || (cfg!(windows) && self.mode == Mode::Window) {
@@ -543,7 +606,7 @@ impl Recorder {
             target,
             fps: prefs.fps,
             max_long_side: if prefs.max_long_side == 0 { None } else { Some(prefs.max_long_side) },
-            system_audio: local && prefs.system_audio,
+            device_audio,
             microphone: local && prefs.microphone,
             microphone_id: if local { prefs.microphone_id.clone() } else { None },
             camera: if local && prefs.camera { Some(screencraft_engine::CameraSpec { id: prefs.camera_id.clone(), hub: self.live.camera_source() }) } else { None },
@@ -663,16 +726,34 @@ impl Recorder {
     }
 
     fn sys_items(&self, prefs: &Prefs) -> Vec<MenuItem> {
-        vec![
+        let app = self.app_audio_selected(prefs);
+        let system = self.device_audio(prefs) == Ok(DeviceAudio::System);
+        let items = vec![
             MenuItem::Header("Device audio".into()),
-            MenuItem::Item { label: "Off".into(), sub: String::new(), checked: !prefs.system_audio, action: MenuAction::SysOff },
+            MenuItem::Item { label: "Off".into(), sub: String::new(), checked: !system && !app, action: MenuAction::SysOff },
             MenuItem::Item {
                 label: "System audio".into(),
                 sub: format!("Everything your {} is playing (all apps)", if cfg!(target_os = "macos") { "Mac" } else { "PC" }),
-                checked: prefs.system_audio,
+                checked: system,
                 action: MenuAction::SysOn,
             },
-        ]
+        ];
+        #[cfg(windows)]
+        if self.mode == Mode::Window {
+            let mut items = items;
+            let (sub, action) = match screencraft_audio::process::check_support() {
+                Ok(()) => ("Process tree, including other tabs".into(), MenuAction::AppAudio),
+                Err(reason) => (reason, MenuAction::None),
+            };
+            items.push(MenuItem::Item {
+                label: "Selected app only".into(),
+                sub,
+                checked: app,
+                action,
+            });
+            return items;
+        }
+        items
     }
 
     fn quality_items(&self, prefs: &Prefs) -> Vec<MenuItem> {
@@ -752,8 +833,17 @@ impl Recorder {
                 prefs.microphone_id = Some(id);
                 prefs.microphone_name = name;
             }
-            MenuAction::SysOff => prefs.system_audio = false,
-            MenuAction::SysOn => prefs.system_audio = true,
+            MenuAction::SysOff | MenuAction::SysOn => {
+                prefs.system_audio = matches!(action, MenuAction::SysOn);
+                #[cfg(windows)]
+                { prefs.application_audio = false; self.agent_app_audio = false; }
+            }
+            #[cfg(windows)]
+            MenuAction::AppAudio => {
+                self.agent_app_audio = false;
+                prefs.system_audio = false;
+                prefs.application_audio = true;
+            }
             MenuAction::OpenProject(dir) => return Action::OpenProject(dir),
             MenuAction::ChooseProject => {
                 if let Some(dir) = rfd::FileDialog::new().set_title("Open ScreenCraft project folder").set_directory(&prefs.recordings_dir).pick_folder() {

@@ -40,7 +40,7 @@ fn record(vertical: bool, feed_size: (u32, u32)) -> (screencraft_core::project::
         target: Target::Camera { vertical },
         fps: 30,
         max_long_side: None,
-        system_audio: true, // ignored: nothing plays "on the computer" in a talking-head video
+        device_audio: screencraft_engine::DeviceAudio::System, // ignored: nothing plays "on the computer" in a talking-head video
         microphone: false,
         microphone_id: None,
         output: package.clone(),

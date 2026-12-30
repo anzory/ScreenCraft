@@ -31,8 +31,12 @@ impl Recorder {
 
     pub(crate) fn capture_setup(&self, prefs: &Prefs) -> CaptureSetup {
         let (behavior, occlusion_sensitive) = self.mode.capture_behavior();
+        let selected = self.device_audio(prefs);
+        let audio = selected.as_ref().copied().unwrap_or(screencraft_engine::DeviceAudio::Off);
         let mut setup = CaptureSetup {
             mode: self.mode.name().into(),
+            audio_scope: selected.as_ref().ok().map(|a| a.scope().into()),
+            audio_process_id: audio.process_id(),
             capture_behavior: Some(behavior.into()),
             occlusion_sensitive,
             window_id: (self.mode == Mode::Window).then_some(self.window).flatten(),
@@ -50,9 +54,9 @@ impl Recorder {
                 .flatten(),
             camera: prefs.camera,
             camera_id: prefs.camera.then(|| prefs.camera_id.clone()).flatten(),
-            system_audio: prefs.system_audio && self.mode != Mode::Camera,
+            system_audio: audio.enabled(),
             source_error: None,
-            warning: self.mode.capture_warning(),
+            warning: self.mode.capture_warning(audio),
         };
         if self.mode.is_private() {
             setup.microphone = false;
@@ -102,7 +106,10 @@ impl Recorder {
             })
         });
         match resolved {
-            Ok(size) => setup.expected_video_pixels = Some(size),
+            Ok(size) => {
+                setup.expected_video_pixels = Some(size);
+                setup.source_error = selected.err();
+            }
             Err(error) => setup.source_error = Some(error),
         }
         setup

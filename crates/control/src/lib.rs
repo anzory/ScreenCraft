@@ -78,6 +78,10 @@ pub struct CaptureWindow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schemars", schemars(range(min = 0, max = 4_294_967_295u32)))]
     pub process_id: Option<u32>,
+    /// Windows only. Restrict already enabled device audio to this process tree.
+    /// Requires process_id. False or omitted leaves the current scope unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub application_audio_only: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -115,6 +119,12 @@ pub struct RecordingOutput {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct RecordingCapture {
     pub mode: String,
+    /// Device audio at start: off, system or application. Independent of microphone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_scope: Option<String>,
+    /// Root of the captured process tree for application audio on Windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_process_id: Option<u32>,
     pub window_id: Option<u32>,
     pub window_title: Option<String>,
     pub display_id: Option<u32>,
@@ -143,6 +153,12 @@ pub struct RecordingCapture {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct CaptureSetup {
     pub mode: String,
+    /// Device audio selection: off, system or application. Independent of microphone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_scope: Option<String>,
+    /// Root of the selected process tree, including child processes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_process_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_behavior: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,6 +177,7 @@ pub struct CaptureSetup {
     pub microphone_id: Option<String>,
     pub camera: bool,
     pub camera_id: Option<String>,
+    /// Whether a device-audio track is enabled. Check audio_scope for its source.
     pub system_audio: bool,
     /// Why the selected source geometry is unavailable, e.g. no window has been selected.
     pub source_error: Option<String>,
@@ -615,6 +632,7 @@ mod tests {
         let window = CaptureWindow {
             window_id: 42,
             process_id: Some(81),
+            application_audio_only: false,
         };
         let select = json!({"command": "set_capture_window", "window_id": 42, "process_id": 81});
         assert_eq!(
@@ -627,8 +645,12 @@ mod tests {
         ));
         assert!(matches!(
             serde_json::from_value(json!({"command": "set_capture_window", "window_id": 42})).unwrap(),
-            Request::SetCaptureWindow(CaptureWindow { window_id: 42, process_id: None })
+            Request::SetCaptureWindow(CaptureWindow { window_id: 42, process_id: None, application_audio_only: false })
         ));
+        let isolated = CaptureWindow { application_audio_only: true, ..window };
+        let wire = serde_json::to_value(Request::SetCaptureWindow(isolated)).unwrap();
+        assert_eq!(wire["application_audio_only"], true);
+        assert!(matches!(serde_json::from_value(wire).unwrap(), Request::SetCaptureWindow(w) if w == isolated));
 
         for invalid in [
             json!({"command": "list_windows", "query": 81}),
@@ -638,6 +660,7 @@ mod tests {
             json!({"command": "set_capture_window", "window_id": 42, "process_id": "81"}),
             json!({"command": "set_capture_window", "window_id": 42, "process_id": 4_294_967_296u64}),
             json!({"command": "set_capture_window", "window_id": 42, "focus": true}),
+            json!({"command": "set_capture_window", "window_id": 42, "application_audio_only": "yes"}),
         ] {
             assert!(serde_json::from_value::<Request>(invalid).is_err());
         }

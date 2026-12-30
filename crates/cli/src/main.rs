@@ -179,7 +179,8 @@ impl RecordingServer {
     /// Before starting, call get_capture_setup to check the source, bounds, source_error and warning.
     /// On Windows, capture_behavior "window" follows the selected window even when covered.
     /// With older apps, missing behavior may mean a fixed desktop crop. Area mode records
-    /// everything visible in a fixed region. System audio can include other apps in either mode.
+    /// everything visible in a fixed region. Check audio_scope before recording. "application"
+    /// includes the window owner's process tree, "system" includes other applications.
     /// Check that the source is safe to record. This tool waits for the first frame and returns
     /// the recording ID and initial geometry when available. Repeated starts share the active session.
     #[tool(annotations(
@@ -197,6 +198,7 @@ impl RecordingServer {
     /// Get the current recording state, recording ID, elapsed duration, and any saved paths.
     /// In capture, bounds and display information describe the start. Output dimensions stay fixed.
     /// For window capture on Windows, check window_state and current_window_bounds at query time.
+    /// audio_scope and audio_process_id describe the audio source selected at start.
     /// Minimized windows pause video updates while audio can continue. Closing the window ends capture.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_recording_status(
@@ -285,7 +287,9 @@ impl RecordingServer {
     /// input settings and warning. Resolve any source_error before starting.
     /// On Windows, capture_behavior "window" follows the selected window and excludes covering windows.
     /// Resizing preserves aspect ratio with black bars as needed. A fixed_screen_region includes
-    /// whatever covers it. Use get_recording_status for active geometry.
+    /// whatever covers it. Use get_recording_status for active geometry. With audio_scope
+    /// "application", audio_process_id and its child processes can include other windows and tabs.
+    /// The microphone is independent. A missing audio_scope does not guarantee isolation.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_capture_setup(&self, context: RequestContext<RoleServer>) -> Result<Json<screencraft_control::CaptureSetup>, String> {
         run_request("get_capture_setup", Request::GetCaptureSetup, context).await
@@ -380,6 +384,9 @@ impl RecordingServer {
     }
 
     /// Select a window while idle. Send its PID when available to guard against reused IDs.
+    /// On Windows, application_audio_only=true and process_id restrict enabled device audio
+    /// to the selected process tree until a local audio change or restart. This cannot unmute
+    /// audio. Check audio_scope, audio_process_id and source_error before recording.
     /// Selection leaves focus and minimized state unchanged. Restore a minimized window manually
     /// and check source_error before capture. Windows Graphics Capture follows the window without
     /// falling back to desktop capture. Requires agent-recording consent and is unavailable in private mode.
@@ -394,7 +401,12 @@ impl RecordingServer {
         Parameters(window): Parameters<CaptureWindow>,
         context: RequestContext<RoleServer>,
     ) -> Result<Json<CaptureSetup>, String> {
-        run_request("set_capture_window", Request::SetCaptureWindow(window), context).await
+        let reply: Json<CaptureSetup> = run_request("set_capture_window", Request::SetCaptureWindow(window), context).await?;
+        if window.application_audio_only && (reply.0.audio_scope.as_deref() != Some("application")
+            || window.process_id.is_none() || reply.0.audio_process_id != window.process_id) {
+            return Err("ScreenCraft did not confirm the requested audio process. Do not start capture.".into());
+        }
+        Ok(reply)
     }
 }
 
@@ -436,7 +448,7 @@ impl ServerHandler for RecordingServer {
         #[cfg(not(windows))]
         let capabilities = capabilities.enable_tool_list_changed();
         let instructions = "Control recording and export guided edits in the desktop app. Before recording, use \
-            get_capture_setup when available to check bounds, source_error and warning. After start, \
+            get_capture_setup when available to check bounds, audio_scope, source_error and warning. After start, \
             check get_recording_status for current_window_bounds when available. The capture.bounds \
             field describes the initial geometry. Installed Windows bench checks work \
             independently with synthetic data.";
@@ -676,6 +688,8 @@ mod tests {
         });
         let started: RecordingStatus = rmcp::serde_json::from_value(response.clone()).unwrap();
         let mut moved = response.clone();
+        moved["capture"]["audio_scope"] = json!("application");
+        moved["capture"]["audio_process_id"] = json!(1234);
         moved["capture"]["window_state"] = json!("available");
         moved["capture"]["current_window_bounds"] = json!({
             "x": 180, "y": -100, "width": 900, "height": 700,
@@ -708,7 +722,7 @@ mod tests {
     fn recording_tools_have_structured_results() {
         let router = RecordingServer::tool_router();
         let setup = router.get("get_capture_setup").unwrap();
-        for field in ["warning", "capture_behavior", "occlusion_sensitive"] {
+        for field in ["warning", "capture_behavior", "occlusion_sensitive", "audio_scope", "audio_process_id"] {
             assert!(setup.output_schema.as_ref().unwrap()["properties"].get(field).is_some());
         }
         let start = router.get("start_recording").unwrap().description.as_deref().unwrap();
@@ -819,6 +833,7 @@ mod tests {
         assert_eq!(select.input_schema["required"], rmcp::serde_json::json!(["window_id"]));
         assert_eq!(select.input_schema["properties"]["window_id"]["type"], "integer");
         assert!(select.input_schema["properties"].get("process_id").is_some());
+        assert_eq!(select.input_schema["properties"]["application_audio_only"]["type"], "boolean");
         let annotations = select.annotations.as_ref().unwrap();
         assert_eq!(annotations.read_only_hint, Some(false));
         assert_eq!(annotations.destructive_hint, Some(true));

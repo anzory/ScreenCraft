@@ -17,6 +17,9 @@ pub struct Prefs {
     pub stream_profiles: Vec<screencraft_control::StreamProfile>,
     pub max_long_side: u32,
     pub system_audio: bool,
+    /// Application-only mode never enables the legacy all-apps preference.
+    #[cfg(windows)]
+    pub application_audio: bool,
     pub microphone: bool,
     pub microphone_id: Option<String>,
     pub microphone_name: String,
@@ -81,6 +84,8 @@ impl Default for Prefs {
             screenshot_hotkey: if cfg!(target_os = "macos") { "Super+Shift+F8" } else { "Control+Shift+F8" }.into(),
             max_long_side: 2560,
             system_audio: true,
+            #[cfg(windows)]
+            application_audio: false,
             microphone: true,
             microphone_id: None,
             microphone_name: String::new(),

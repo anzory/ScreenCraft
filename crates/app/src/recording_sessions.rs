@@ -4,7 +4,7 @@ use screencraft_control::{
     CaptureArea, CaptureBounds, LogicalBounds, RecordingCapture, RecordingOutput, Reply, Responder,
     Snapshot,
 };
-use screencraft_engine::Finished;
+use screencraft_engine::{DeviceAudio, Finished};
 use std::collections::HashMap;
 
 #[cfg(all(test, windows))]
@@ -30,6 +30,7 @@ pub(crate) fn capture(
     window_title: Option<String>,
     fps: u32,
     info: &StartInfo,
+    audio: DeviceAudio,
 ) -> RecordingCapture {
     let mode = match target {
         Target::Display(_) => Mode::Display,
@@ -64,6 +65,8 @@ pub(crate) fn capture(
     let b = info.bounds;
     RecordingCapture {
         mode: if portal { "portal" } else { mode.name() }.into(),
+        audio_scope: Some(audio.scope().into()),
+        audio_process_id: audio.process_id(),
         window_id,
         window_title: window_id.and(window_title),
         current_window_bounds: None,
@@ -94,7 +97,7 @@ pub(crate) fn capture(
         },
         capture_behavior: behavior.into(),
         occlusion_sensitive,
-        warning: mode.capture_warning(),
+        warning: mode.capture_warning(audio),
     }
 }
 
@@ -272,7 +275,7 @@ mod tests {
             source_pixels: None,
             provides_system_audio: false,
         };
-        capture(&Target::Camera { vertical: true }, None, 30, &info)
+        capture(&Target::Camera { vertical: true }, None, 30, &info, DeviceAudio::Off)
     }
 
     #[cfg(windows)]
@@ -298,7 +301,7 @@ mod tests {
             provides_system_audio: false,
         };
         let target = Target::Window(42);
-        let first = capture(&target, Some("Editor".into()), 60, &info);
+        let first = capture(&target, Some("Editor".into()), 60, &info, DeviceAudio::System);
         let mut s = Sessions::default();
         let (send, mut start) = oneshot::channel();
         s.wait_for_start(send);
@@ -335,7 +338,10 @@ mod tests {
 
         // A spanning window has no display-local rectangle, but still has desktop bounds.
         info.source_pixels.as_mut().unwrap().area = None;
-        let spanning = capture(&target, None, 60, &info);
+        let spanning = capture(&target, None, 60, &info, DeviceAudio::Application(1234));
+        assert_eq!(spanning.audio_scope.as_deref(), Some("application"));
+        assert_eq!(spanning.audio_process_id, Some(1234));
+        assert!(spanning.warning.as_deref().unwrap().contains("children"));
         assert!(spanning.display_pixel_area.is_none());
         assert_eq!(spanning.bounds.unwrap().x, bounds.x);
 
@@ -397,7 +403,7 @@ mod tests {
                 "area",
             ),
         ] {
-            let c = capture(&target, None, 30, &info);
+            let c = capture(&target, None, 30, &info, DeviceAudio::Off);
             assert_eq!(c.mode, mode);
             assert_eq!(c.capture_behavior, "fixed_screen_region");
             assert_eq!(c.occlusion_sensitive, Some(true));

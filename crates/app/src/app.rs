@@ -395,7 +395,7 @@ impl App {
                 return Err("Restore the selected window or choose another window before recording");
             }
             #[cfg(windows)]
-            if let Err(message) = self.rec.preview_request(&self.prefs).and_then(|req| screencraft_capture::screen_geometry(&req)) {
+            if let Err(message) = self.rec.device_audio(&self.prefs).and_then(|_| self.rec.preview_request(&self.prefs)).and_then(|req| screencraft_capture::screen_geometry(&req)) {
                 self.rec.show_error(message);
                 return Err("Window capture is unavailable. Check get_capture_setup for details.");
             }
@@ -571,12 +571,18 @@ impl App {
         }
         #[cfg(windows)]
         if matches!(self.rec.phase, Phase::Recording | Phase::Confirm)
-            && self.rec.stats.as_ref().is_some_and(|s| s.source_finished.load(std::sync::atomic::Ordering::Acquire)) {
+            && self.rec.stats.as_ref().is_some_and(|s| s.source_finished.load(std::sync::atomic::Ordering::Acquire)
+                || s.application_audio_failed.load(std::sync::atomic::Ordering::Acquire)) {
             if self.rec.mode == Mode::Window {
                 // A minimized WGC source stays connected. Only a terminal event should
                 // end the stream and finalize any local recording.
+                let lost_audio = self.rec.stats.as_ref().is_some_and(|s| s.application_audio_failed.load(std::sync::atomic::Ordering::Acquire));
                 self.finish_recording(ctx, false);
-                self.rec.show_error("Window capture ended. The window closed or became unavailable.");
+                self.rec.show_error(if lost_audio {
+                    "Application audio ended. Capture stopped without switching to system audio."
+                } else {
+                    "Window capture ended. The window closed or became unavailable."
+                });
             } else if self.rec.mode.is_private() {
                 self.finish_recording(ctx, false);
                 self.rec.show_error("Private desktop disconnected. Capture stopped.");

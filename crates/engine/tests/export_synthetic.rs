@@ -18,7 +18,7 @@ fn record(dir: &std::path::Path) -> (Package, screencraft_core::project::Project
             target: Target::Display(None),
             fps: 30,
             max_long_side: None,
-            system_audio: true,
+            device_audio: screencraft_engine::DeviceAudio::System,
             microphone: false,
             microphone_id: None,
             output: package.clone(),
