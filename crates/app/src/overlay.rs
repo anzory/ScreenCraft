@@ -277,8 +277,27 @@ fn draw_cursor(canvas: &mut Canvas<'_>, x: i32, y: i32, scale: f32) {
 }
 
 #[cfg(windows)]
+#[derive(Clone, Copy)]
+enum PointerSource {
+    Fixed(Rect),
+    Window(screencraft_capture::input::WindowTarget),
+}
+
+#[cfg(windows)]
+impl PointerSource {
+    fn initial_buttons(self) -> u8 {
+        // A button already down when the pointer first enters a window can
+        // belong to a drag that started over another application.
+        match self {
+            Self::Window(_) => 0b111,
+            Self::Fixed(_) => 0,
+        }
+    }
+}
+
+#[cfg(windows)]
 struct PointerOverlay {
-    bounds: Rect,
+    source: PointerSource,
     cursor: bool,
     clicks: bool,
     buttons: u8,
@@ -288,14 +307,19 @@ struct PointerOverlay {
 #[cfg(windows)]
 impl PointerOverlay {
     fn new(info: &StartInfo, cursor: bool, clicks: bool) -> Option<Self> {
-        // Windows screen sources always identify the display used by the capture backend.
-        // Its physical origin and scale are also the source of the logical capture bounds.
-        let display = screencraft_capture::monitors::display(Some(info.display_id?))?;
+        let source = if let Some(id) = info.source_pixels.and_then(|p| p.window_id) {
+            // Never project a cursor onto the initial desktop rectangle when the
+            // selected window has moved, is covered or cannot be identified.
+            PointerSource::Window(screencraft_capture::input::WindowTarget::new(id)?)
+        } else {
+            let display = screencraft_capture::monitors::display(Some(info.display_id?))?;
+            PointerSource::Fixed(physical_bounds(&display, info.bounds))
+        };
         Some(Self {
-            bounds: physical_bounds(&display, info.bounds),
+            source,
             cursor,
             clicks,
-            buttons: 0,
+            buttons: source.initial_buttons(),
             pulse: None,
         })
     }
@@ -305,18 +329,23 @@ impl PointerOverlay {
             Foundation::POINT,
             UI::{
                 Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
-                WindowsAndMessaging::GetCursorPos,
+                WindowsAndMessaging::{GetCursorPos, GetPhysicalCursorPos},
             },
         };
         let mut point = POINT { x: 0, y: 0 };
-        let position = if unsafe { GetCursorPos(&mut point) } != 0 {
-            map_point(self.bounds, (point.x as f64, point.y as f64), width, height)
-        } else {
-            None
+        let position = match self.source {
+            PointerSource::Fixed(bounds) if unsafe { GetCursorPos(&mut point) } != 0 => {
+                map_point(bounds, (point.x as f64, point.y as f64), width, height)
+            }
+            PointerSource::Window(target) if unsafe { GetPhysicalCursorPos(&mut point) } != 0 => {
+                target.project_cursor((width, height), point.x, point.y)
+                    .map(|(x, y)| (x.floor() as i32, y.floor() as i32))
+            }
+            _ => None,
         };
         let Some(position) = position else {
             self.pulse = None;
-            self.buttons = 0;
+            self.buttons = self.source.initial_buttons();
             return None;
         };
         let cursor = self.cursor.then_some(position);

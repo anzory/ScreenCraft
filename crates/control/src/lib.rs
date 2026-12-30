@@ -110,7 +110,7 @@ pub struct RecordingOutput {
     pub fps: u32,
 }
 
-/// Source and output resolved when this recording started. No live window tracking.
+/// Geometry at start and fixed encoder output, plus optional live Windows window status.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct RecordingCapture {
@@ -118,8 +118,14 @@ pub struct RecordingCapture {
     pub window_id: Option<u32>,
     pub window_title: Option<String>,
     pub display_id: Option<u32>,
-    /// Physical pixels from the virtual desktop origin on Windows.
+    /// Physical pixels from the virtual desktop origin on Windows at start.
     pub bounds: Option<CaptureBounds>,
+    /// Current physical window bounds at query time, not the timestamp of a video frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_window_bounds: Option<CaptureBounds>,
+    /// Windows window source: available, minimized, or unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_state: Option<String>,
     /// Global logical desktop points at start, when available.
     pub logical_bounds: Option<LogicalBounds>,
     /// Physical pixels relative to the selected display's top-left corner.
@@ -137,6 +143,10 @@ pub struct RecordingCapture {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct CaptureSetup {
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_behavior: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occlusion_sensitive: Option<bool>,
     pub window_id: Option<u32>,
     pub window_title: Option<String>,
     pub display_id: Option<u32>,

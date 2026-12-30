@@ -266,6 +266,7 @@ impl Recording {
     fn start_inner(mut opts: RecordOptions, mut capturer: Box<dyn Capturer>, stream_only: bool) -> Result<Self, String> {
         let camera_only = matches!(opts.target, Target::Camera { .. });
         let private = opts.target.private_desktop();
+        let window = cfg!(windows) && matches!(opts.target, Target::Window(_));
         if private {
             // The producer owns the entire picture. Local input and audio
             // belong to a different desktop and must never be attached.
@@ -280,6 +281,8 @@ impl Recording {
         }
         if !stream_only { std::fs::create_dir_all(&opts.output.dir).map_err(|e| e.to_string())?; }
         let clock = Clock::start();
+        let stop_time = Arc::new(OnceLock::new());
+        let window_end = window.then(|| (clock.clone(), stop_time.clone()));
         let (cap_tx, cap_rx) = crossbeam_channel::bounded::<Event>(24);
         // The capture API wants a std sync sender; bridge it to crossbeam.
         let (std_tx, std_rx) = std::sync::mpsc::sync_channel::<Event>(24);
@@ -291,6 +294,12 @@ impl Recording {
                         break;
                     }
                 }
+                // A window can close without a Stop command. Timestamp the
+                // disconnect before dropping cap_tx so the CFR tail includes
+                // the time the last (possibly static) image was on screen.
+                if let Some((clock, stop_time)) = window_end {
+                    let _ = stop_time.set(clock.now_ns());
+                }
             })
             .map_err(|e| e.to_string())?;
         let _ = bridge;
@@ -301,8 +310,14 @@ impl Recording {
             max_long_side: opts.max_long_side,
             system_audio: opts.system_audio,
         };
-        // no cursor, clicks or keys to log when the camera is the picture
-        let tracker = (!private && !camera_only && !stream_only).then(|| {
+        // Pin the owner before opening WGC. If it disappears we must never
+        // fall back to logging the desktop or a new window reusing its HWND.
+        #[cfg(windows)]
+        let window_target = match &opts.target {
+            Target::Window(id) if !stream_only => screencraft_capture::input::WindowTarget::new(*id),
+            _ => None,
+        };
+        let tracker = (!private && !camera_only && !stream_only && !window).then(|| {
             InputTracker::start(match &opts.target {
                 Target::Display(d) => *d,
                 Target::Area { display, .. } => *display,
@@ -321,6 +336,8 @@ impl Recording {
                 return Err(e);
             }
         };
+        #[cfg(windows)]
+        let tracker = tracker.or_else(|| window_target.map(|t| InputTracker::start_window(t, &info, stop_time.clone())));
 
         // Audio devices: the microphone everywhere; loopback where the capture API can't.
         let (audio_tx, audio_rx) = unbounded::<AudioBlock>();
@@ -395,7 +412,6 @@ impl Recording {
         let stats = Arc::new(LiveStats::default());
         let first_frame = Arc::new(Mutex::new(None));
         let live = Arc::new(LiveFeed::default());
-        let stop_time = Arc::new(OnceLock::new());
         let (ctl_tx, ctl_rx) = unbounded::<Ctl>();
         let worker = {
             let (stats, first) = (stats.clone(), first_frame.clone());
@@ -447,8 +463,16 @@ impl Recording {
         // Wait for the first frame so the caller knows capture is really running.
         let deadline = std::time::Instant::now() + Duration::from_secs(6);
         while rec.first_frame.lock().unwrap().is_none() {
-            if private && rec.stats.source_finished.load(Ordering::Acquire) {
+            if (private || window) && rec.stats.source_finished.load(Ordering::Acquire) {
+                // A short-lived source may have published its first frame and
+                // closed between the loop condition and the completion flag.
+                if rec.first_frame.lock().unwrap().is_some() {
+                    break;
+                }
                 let _ = rec.abort();
+                if window {
+                    return Err("The selected window closed before the first frame".into());
+                }
                 return Err("Private desktop disconnected before the first frame".into());
             }
             if std::time::Instant::now() > deadline {
@@ -520,8 +544,7 @@ impl Recording {
     pub fn stop(mut self) -> Result<Finished, String> {
         if self.stream_only { return Err("A stream-only capture has no project".into()); }
         // Stopping the capture backend may close its frame channel before the Stop command.
-        let end_ns = self.clock.now_ns();
-        let _ = self.stop_time.set(end_ns);
+        let end_ns = *self.stop_time.get_or_init(|| self.clock.now_ns());
         self.capturer.stop();
         if let Some(a) = self.audio.take() {
             a.stop();
@@ -573,7 +596,9 @@ impl Recording {
         let mut project = if self.opts.camera_only() { Project::talking_head(&stem, media) } else { Project::from_recording(&stem, media) };
         // With no input track the editor would otherwise place its default
         // pointer at the center of the producer's picture.
-        if self.opts.target.private_desktop() {
+        if self.opts.target.private_desktop()
+            || (cfg!(windows) && matches!(self.opts.target, Target::Window(_)) && log.moves.is_empty())
+        {
             project.config.cursor.hide = true;
         }
         project.id = format!("{:x}", self.started_unix_ms as u64);

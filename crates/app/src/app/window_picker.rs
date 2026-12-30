@@ -307,7 +307,7 @@ impl Picker {
         } else if chosen.is_some_and(|w| w.minimized) {
             ("Restore the window before capture.", CLIP)
         } else if cfg!(windows) {
-            ("Fixed crop · Keep the window visible and uncovered.", MUTED)
+            ("Follows the window. Minimizing pauses video.", MUTED)
         } else {
             ("Choose a window to capture.", MUTED)
         };

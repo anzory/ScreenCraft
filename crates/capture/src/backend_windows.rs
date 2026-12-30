@@ -1,6 +1,10 @@
-//! Windows backend: DXGI Desktop Duplication. Frames are copied into a CPU staging texture,
-//! cropped to the requested area and optionally scaled down, then delivered as BGRA.
+//! Window sources use WGC exclusively. DXGI Desktop Duplication is reserved for
+//! explicit display and area sources, never as a fallback for a lost window.
 //! System audio comes from WASAPI loopback (see `screencraft_audio`), not from here.
+
+mod wgc;
+mod window;
+pub use window::window_fit;
 
 use crate::monitors::{self, Display};
 use crate::pixels::crop_scale;
@@ -206,13 +210,7 @@ fn resolve_geometry(req: &CaptureRequest, still: bool) -> Result<(Display, crate
             }
             (d, (x as i32, y as i32, w as i32, h as i32))
         }
-        Target::Window(id) => {
-            monitors::validate_window(*id, None)?;
-            let hwnd = windows::Win32::Foundation::HWND(*id as usize as *mut core::ffi::c_void);
-            let d = monitors::display_of_window(hwnd).ok_or("window not found")?;
-            let f = monitors::window_frame(hwnd).ok_or("window not found")?;
-            (d, (f.0 - d.phys.0, f.1 - d.phys.1, f.2, f.3))
-        }
+        Target::Window(_) => return Err("Window capture cannot use desktop duplication".into()),
     };
     // Clamp to the output.
     let (ox, oy) = (phys_crop.0.max(0), phys_crop.1.max(0));
@@ -238,7 +236,18 @@ fn resolve_geometry(req: &CaptureRequest, still: bool) -> Result<(Display, crate
 
 /// A still uses the exact selected pixels, including odd widths and heights.
 pub fn capture_still(req: &CaptureRequest) -> Result<Frame, String> {
-    if let Target::PrivateDesktop(source) = &req.target { return source.still(None); }
+    capture_still_with_info(req).map(|(frame, _)| frame)
+}
+
+/// Return geometry from the same capture as the pixels, including for a moving window.
+pub fn capture_still_with_info(req: &CaptureRequest) -> Result<(Frame, StartInfo), String> {
+    if let Target::Window(id) = req.target { return window::still(id); }
+    if let Target::PrivateDesktop(source) = &req.target {
+        let frame = source.still(None)?;
+        let bounds = source.geometry(None)?.bounds;
+        let info = StartInfo { width: frame.width, height: frame.height, bounds, display_id: None, source_pixels: None, provides_system_audio: false };
+        return Ok((frame, info));
+    }
     let (display, geometry) = resolve_geometry(req, true)?;
     let crop = geometry.physical_area.ok_or("Missing source rectangle")?;
     let mut dup = Duplication::new(&display)?;
@@ -249,13 +258,19 @@ pub fn capture_still(req: &CaptureRequest) -> Result<Frame, String> {
                 return Err("The display changed during capture".into());
             }
             let bgra = crop_scale(&data, stride, crop, (crop.2, crop.3));
-            return Ok(Frame { width: crop.2, height: crop.3, bgra, pts_ns: 0 });
+            let frame = Frame { width: crop.2, height: crop.3, bgra, pts_ns: 0 };
+            let info = StartInfo {
+                width: frame.width, height: frame.height, bounds: geometry.bounds, display_id: geometry.display_id,
+                source_pixels: None, provides_system_audio: false,
+            };
+            return Ok((frame, info));
         }
     }
     Err("Timed out waiting for a desktop frame".into())
 }
 
 pub fn screen_geometry(req: &CaptureRequest) -> Result<crate::ScreenGeometry, String> {
+    if let Target::Window(id) = req.target { return window::geometry(id, req.max_long_side); }
     if let Target::PrivateDesktop(source) = &req.target { return source.geometry(req.max_long_side); }
     resolve(req).map(|(_, geometry)| geometry)
 }
@@ -264,6 +279,13 @@ impl Capturer for PlatformCapturer {
     fn start(&mut self, req: &CaptureRequest, clock: Clock, tx: SyncSender<Event>) -> Result<StartInfo, String> {
         if self.thread.is_some() {
             return Err("already capturing".into());
+        }
+        if let Target::Window(id) = req.target {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (info, thread) = window::spawn(id, req, clock, tx, stop.clone())?;
+            self.stop = Some(stop);
+            self.thread = Some(thread);
+            return Ok(info);
         }
         if let Target::PrivateDesktop(source) = &req.target {
             let stop = Arc::new(AtomicBool::new(false));
@@ -277,6 +299,8 @@ impl Capturer for PlatformCapturer {
         let (out_w, out_h) = geometry.output;
         let crop = geometry.physical_area.expect("resolved Windows display crop");
         let source_pixels = Some(crate::SourcePixels {
+            window_id: None,
+            window_bounds: None,
             scale: geometry.scale,
             area: Some(crop),
             display_origin: Some((display.phys.0, display.phys.1)),

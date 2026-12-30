@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- On Windows, **Window** uses Windows Graphics Capture for recordings, streams,
+  previews and screenshots. It follows the selected window behind other apps.
+  If Windows refuses capture, ScreenCraft reports the error and never switches
+  to a desktop crop. Separate pop-ups may be omitted. System audio can still
+  include other applications.
+- Resizing preserves the aspect ratio inside the original video dimensions.
+  Minimizing holds the last picture until the window returns. Closing it ends
+  capture. Cursor and click coordinates follow the window as it moves.
+- MCP `get_capture_setup` reports capture behavior and sensitivity to overlap.
+  For Windows window recordings, `get_recording_status` reports the current
+  window state and physical bounds separately from the initial geometry.
+
 ## 0.5.0 Stable
 
 Local Windows x64 release for the anzory fork, superseding 0.5.0-rc.2.

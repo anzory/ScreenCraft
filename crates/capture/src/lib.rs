@@ -4,7 +4,7 @@
 //! audio) stamped on a shared `Clock`:
 //!
 //! * macOS: ScreenCaptureKit
-//! * Windows: DXGI Desktop Duplication
+//! * Windows: Windows Graphics Capture for windows, DXGI Desktop Duplication for displays/areas
 //! * Linux: xdg-desktop-portal ScreenCast + PipeWire (Wayland and X11)
 //!
 //! Cursor, click and key logging lives in `input`; `cfr` turns the irregular frame arrival
@@ -30,7 +30,9 @@ mod backend_windows;
 #[cfg(windows)]
 use backend_windows as platform;
 #[cfg(windows)]
-pub use backend_windows::capture_still;
+pub use backend_windows::{capture_still, capture_still_with_info};
+#[cfg(windows)]
+pub use backend_windows::window_fit;
 
 #[cfg(target_os = "linux")]
 mod backend_linux;
@@ -141,6 +143,12 @@ pub enum Event {
 #[derive(Clone, Copy, Debug)]
 pub struct SourcePixels {
     pub scale: f64,
+    /// Initial WGC frame on the virtual desktop. May straddle several displays.
+    #[cfg(windows)]
+    pub window_bounds: Option<(i32, i32, u32, u32)>,
+    /// Only WGC windows have a moving frame of reference for cursor overlays.
+    #[cfg(windows)]
+    pub window_id: Option<u32>,
     /// X, Y, width and height in display-relative physical pixels.
     pub area: Option<(u32, u32, u32, u32)>,
     /// Physical origin of the display in the Windows virtual desktop.

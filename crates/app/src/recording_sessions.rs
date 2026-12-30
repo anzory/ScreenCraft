@@ -1,4 +1,4 @@
-use crate::recorder::{Mode, Phase};
+use crate::recorder::{Mode, Phase, Recorder};
 use screencraft_capture::{StartInfo, Target};
 use screencraft_control::{
     CaptureArea, CaptureBounds, LogicalBounds, RecordingCapture, RecordingOutput, Reply, Responder,
@@ -7,8 +7,19 @@ use screencraft_control::{
 use screencraft_engine::Finished;
 use std::collections::HashMap;
 
-/// Use the backend's resolved crop. Re-querying a window here could already
-/// describe a different rectangle from the one delivering frames.
+fn desktop_bounds(x: i32, y: i32, width: u32, height: u32) -> CaptureBounds {
+    CaptureBounds {
+        x,
+        y,
+        width,
+        height,
+        units: "physical_pixels".into(),
+        origin: "virtual_desktop".into(),
+    }
+}
+
+/// Preserve the source geometry resolved by the backend at startup. The
+/// window may already have moved by the time the first frame arrives.
 pub(crate) fn capture(
     target: &Target,
     window_title: Option<String>,
@@ -23,28 +34,23 @@ pub(crate) fn capture(
         #[cfg(windows)]
         Target::PrivateDesktop(_) => Mode::PrivateDesktop,
     };
-    let portal = cfg!(target_os = "linux") && mode != Mode::Camera;
-    let (behavior, occlusion_sensitive) = match mode {
-        Mode::Camera => ("camera", Some(false)),
-        #[cfg(windows)]
-        Mode::PrivateDesktop => ("published_canvas", Some(false)),
-        _ if portal => ("portal", None),
-        Mode::Window if cfg!(target_os = "macos") => ("window", Some(false)),
-        _ => ("fixed_screen_region", Some(true)),
-    };
+    let (behavior, occlusion_sensitive) = mode.capture_behavior();
+    let portal = behavior == "portal";
     let pixels = info.source_pixels;
     let area = pixels.and_then(|p| p.area);
     let bounds = pixels.and_then(|p| {
+        #[cfg(windows)]
+        if let Some((x, y, width, height)) = p.window_bounds {
+            return Some(desktop_bounds(x, y, width, height));
+        }
         let (left, top) = p.display_origin?;
         let (x, y, width, height) = area?;
-        Some(CaptureBounds {
-            x: left.checked_add_unsigned(x)?,
-            y: top.checked_add_unsigned(y)?,
+        Some(desktop_bounds(
+            left.checked_add_unsigned(x)?,
+            top.checked_add_unsigned(y)?,
             width,
             height,
-            units: "physical_pixels".into(),
-            origin: "virtual_desktop".into(),
-        })
+        ))
     });
     let window_id = match target {
         Target::Window(id) if !portal => Some(*id),
@@ -55,6 +61,8 @@ pub(crate) fn capture(
         mode: if portal { "portal" } else { mode.name() }.into(),
         window_id,
         window_title: window_id.and(window_title),
+        current_window_bounds: None,
+        window_state: None,
         display_id: info.display_id,
         bounds,
         logical_bounds: pixels.map(|_| LogicalBounds {
@@ -83,6 +91,22 @@ pub(crate) fn capture(
         occlusion_sensitive,
         warning: mode.capture_warning(),
     }
+}
+
+#[cfg(windows)]
+fn update_window_status(
+    capture: &mut RecordingCapture,
+    status: Result<Option<(i32, i32, i32, i32)>, String>,
+) {
+    let (state, bounds) = match status {
+        Ok(Some((x, y, w, h))) if w > 0 && h > 0 => {
+            ("available", Some(desktop_bounds(x, y, w as u32, h as u32)))
+        }
+        Ok(None) => ("minimized", None),
+        _ => ("unavailable", None),
+    };
+    capture.window_state = Some(state.into());
+    capture.current_window_bounds = bounds;
 }
 
 struct ActiveRecording {
@@ -127,6 +151,23 @@ impl Sessions {
             screen_path: None,
             control: None,
         }
+    }
+
+    pub fn control_status(&self, rec: &Recorder) -> Snapshot {
+        let status = self.status(rec.phase, rec.elapsed_ms());
+        #[cfg(windows)]
+        {
+            let mut status = status;
+            if let Some(capture) = status.capture.as_mut() {
+                if let Some(id) = capture.window_id {
+                    let live = screencraft_capture::monitors::window_status(id, rec.window_pid);
+                    update_window_status(capture, live);
+                }
+            }
+            status
+        }
+        #[cfg(not(windows))]
+        status
     }
 
     pub fn validate_marker(&self, phase: Phase, id: &str, label: &str) -> Result<(), String> {
@@ -231,7 +272,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn frozen_windows_crop_is_shared_by_start_and_status_until_stop() {
+    fn window_status_tracks_moves_and_minimization_without_changing_start_or_output() {
         let mut info = StartInfo {
             width: 960,
             height: 540,
@@ -244,6 +285,8 @@ mod tests {
             display_id: Some(2),
             source_pixels: Some(screencraft_capture::SourcePixels {
                 scale: 1.5,
+                window_id: Some(42),
+                window_bounds: Some((-2400, -240, 1920, 1080)),
                 area: Some((160, 120, 1920, 1080)),
                 display_origin: Some((-2560, -360)),
             }),
@@ -263,9 +306,10 @@ mod tests {
         assert_eq!(initial.mode, "window");
         assert_eq!(initial.window_id, Some(42));
         assert_eq!(initial.window_title.as_deref(), Some("Editor"));
-        assert_eq!(initial.capture_behavior, "fixed_screen_region");
-        assert_eq!(initial.occlusion_sensitive, Some(true));
-        assert!(initial.warning.as_ref().unwrap().contains("Overlapping"));
+        assert_eq!(initial.capture_behavior, "window");
+        assert_eq!(initial.occlusion_sensitive, Some(false));
+        let warning = initial.warning.as_ref().unwrap();
+        assert!(warning.contains("Minimizing") && warning.contains("System audio"));
         let bounds = initial.bounds.as_ref().unwrap();
         assert_eq!(
             (bounds.x, bounds.y, bounds.width, bounds.height),
@@ -284,10 +328,27 @@ mod tests {
             (960, 540, 60)
         );
 
-        // A subsequent lookup can see a different position. The session must not.
-        info.source_pixels.as_mut().unwrap().area = Some((0, 0, 1920, 1080));
-        let moved = capture(&target, None, 60, &info);
-        assert_ne!(moved.bounds.unwrap().x, bounds.x);
+        // A spanning window has no display-local rectangle, but still has desktop bounds.
+        info.source_pixels.as_mut().unwrap().area = None;
+        let spanning = capture(&target, None, 60, &info);
+        assert!(spanning.display_pixel_area.is_none());
+        assert_eq!(spanning.bounds.unwrap().x, bounds.x);
+
+        let mut live = s.status(Phase::Recording, 10.0).capture.unwrap();
+        update_window_status(&mut live, Ok(Some((-100, 0, 640, 800))));
+        assert_eq!(live.window_state.as_deref(), Some("available"));
+        let current = live.current_window_bounds.as_ref().unwrap();
+        assert_eq!((current.x, current.y, current.width, current.height), (-100, 0, 640, 800));
+        assert_eq!(live.bounds.as_ref().unwrap().x, -2400);
+        assert_eq!((live.output.width, live.output.height), (960, 540));
+        update_window_status(&mut live, Ok(None));
+        assert_eq!(live.window_state.as_deref(), Some("minimized"));
+        assert!(live.current_window_bounds.is_none());
+        update_window_status(&mut live, Ok(Some((20, 40, 1000, 800))));
+        assert_eq!(live.current_window_bounds.as_ref().unwrap().x, 20);
+        update_window_status(&mut live, Err("Reused handle".into()));
+        assert_eq!(live.window_state.as_deref(), Some("unavailable"));
+        assert!(live.current_window_bounds.is_none());
         for phase in [Phase::Recording, Phase::Confirm, Phase::Finishing] {
             let status = s.status(phase, 20.0);
             assert_eq!(status.recording_id, started.recording_id);
@@ -314,6 +375,8 @@ mod tests {
             display_id: Some(4),
             source_pixels: Some(screencraft_capture::SourcePixels {
                 scale: 1.0,
+                window_id: None,
+                window_bounds: None,
                 area: Some((0, 0, 801, 601)),
                 display_origin: Some((0, 0)),
             }),
@@ -331,6 +394,9 @@ mod tests {
         ] {
             let c = capture(&target, None, 30, &info);
             assert_eq!(c.mode, mode);
+            assert_eq!(c.capture_behavior, "fixed_screen_region");
+            assert_eq!(c.occlusion_sensitive, Some(true));
+            assert!(c.window_state.is_none() && c.current_window_bounds.is_none());
             assert_eq!(c.display_id, Some(4));
             assert_eq!(c.bounds.unwrap().width, 801);
             assert_eq!(c.output.width, 800);

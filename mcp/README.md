@@ -192,15 +192,21 @@ source, bounds, inputs, `source_error` and any `warning`. Resolve source errors
 before recording. If authorized, `preview_capture` can show the selection while
 idle. Its image may contain private information.
 
-**On Windows, DXGI window capture records a fixed rectangle of the visible desktop.**
-Moving or resizing the selected window leaves the original crop in place. Other
-windows covering that rectangle can appear in the video. Check the region before
-starting and keep it clear. A window title alone does not guarantee isolation.
+**Check the reported behavior, especially when using an older Windows recorder.**
+In 0.5.0 Stable, window capture records a fixed desktop rectangle. Moving the
+window leaves the crop in place and covering windows can appear in the video.
+When setup omits `capture_behavior`, assume this limitation until verified.
 
-After the first frame, use the `capture` object from start or status. It describes
-the source resolved by the capture backend at startup. A new setup query can give
-different results after a window moves. This example shows a Windows window on a
-monitor to the left of the primary display at 150% scaling.
+The development build uses Windows Graphics Capture (WGC) for `window` sources.
+With `capture_behavior: "window"` and `occlusion_sensitive: false`, moving or covering
+the selected window does not change the target. Separate dialog windows may be
+excluded. Resizing fits the image into a fixed video canvas. Minimizing holds the
+last picture while audio may continue. Closing the source ends capture. System
+audio remains system-wide. WGC failure never switches the source to a desktop crop.
+
+After the first frame, `capture` retains the source geometry at startup. Poll
+`get_recording_status` for current window bounds. In this example the window
+started on a monitor left of the primary display at 150% scaling, then moved.
 
 ```json
 {
@@ -216,9 +222,14 @@ monitor to the left of the primary display at 150% scaling.
   "display_pixel_area": { "display_id": 2, "x": 160, "y": 120, "width": 1920, "height": 1080 },
   "pixels_per_point": 1.5,
   "output": { "width": 960, "height": 540, "fps": 60 },
-  "capture_behavior": "fixed_screen_region",
-  "occlusion_sensitive": true,
-  "warning": "Windows captures a fixed region of the visible desktop. Moving or resizing the selected window does not change the crop. Overlapping windows can appear in the recording."
+  "capture_behavior": "window",
+  "occlusion_sensitive": false,
+  "window_state": "available",
+  "current_window_bounds": {
+    "x": 20, "y": 40, "width": 1000, "height": 800,
+    "units": "physical_pixels", "origin": "virtual_desktop"
+  },
+  "warning": "Windows Graphics Capture follows the window. Resizing preserves its aspect ratio within the fixed video size, adding black bars as needed. Minimizing pauses video updates while audio can continue. Closing the window ends capture. System audio includes other apps."
 }
 ```
 
@@ -226,6 +237,9 @@ monitor to the left of the primary display at 150% scaling.
   (0, 0). Right and bottom edges are exclusive. `display_pixel_area` uses the
   selected monitor's origin, just like `set_capture_area`. `logical_bounds` uses
   global logical points. `output` gives encoded dimensions and configured FPS.
+- `current_window_bounds` is sampled at query time and can differ from the last
+  delivered frame. It is omitted for `minimized` and `unavailable` window states.
+  A window spanning monitors can have initial `bounds` without `display_pixel_area`.
 - `mode` identifies a `display`, `area`, `window`, `camera` or `private_desktop`.
   A camera and a private desktop feed have no local screen rectangle. On macOS,
   window capture uses a window filter and logical bounds describe its initial
@@ -246,7 +260,8 @@ Omit the name to generate a unique one. Existing files are never replaced. Idle 
 the video size limit. During a recording the latest uncompressed source frame is saved at
 capture resolution, with its own `frame_ms`. Editor effects are absent. On Windows,
 `"include_cursor":true` adds the current pointer to a screen shot. It defaults to false.
-On Windows window capture uses the visible monitor rectangle, so keep other windows clear.
+WGC window screenshots use the selected window's own pixels. Display and area
+screenshots include any windows covering the selected region.
 
 The separate `preview_capture` tool uses the same capture backend, selected source and output size limit as recording. The longest side of the returned image is at most 800 pixels. It opens no audio streams and saves no package. The returned picture can contain the visible contents of the selected window or area.
 

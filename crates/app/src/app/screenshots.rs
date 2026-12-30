@@ -200,17 +200,8 @@ impl App {
                 Ok(Box::new(move || {
                     #[cfg(windows)]
                     if !matches!(req.target, screencraft_capture::Target::Camera { .. }) {
-                        let mut frame = screencraft_capture::capture_still(&req)?;
+                        let (mut frame, info) = screencraft_capture::capture_still_with_info(&req)?;
                         if cursor {
-                            let geometry = screencraft_capture::screen_geometry(&req)?;
-                            let info = screencraft_capture::StartInfo {
-                                width: frame.width,
-                                height: frame.height,
-                                bounds: geometry.bounds,
-                                display_id: geometry.display_id,
-                                source_pixels: None,
-                                provides_system_audio: false,
-                            };
                             if let Some(pixels) =
                                 crate::overlay::Overlay::new(&info, true, false, None).apply(&frame)
                             {

@@ -219,6 +219,8 @@ impl Recorder {
             let response = if selected && self.mode == Mode::Window && mode == Mode::Window {
                 if self.selected_window().is_some_and(|w| w.minimized) {
                     response.on_hover_text(format!("{} · Restore before capture", self.window_title))
+                } else if let Some(warning) = self.mode.capture_warning() {
+                    response.on_hover_text(format!("{}\n{warning}", self.window_title))
                 } else {
                     response.on_hover_text(self.window_title.as_str())
                 }

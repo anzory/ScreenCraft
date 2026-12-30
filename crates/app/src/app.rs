@@ -394,6 +394,11 @@ impl App {
                 self.rec.show_error(message);
                 return Err("Restore the selected window or choose another window before recording");
             }
+            #[cfg(windows)]
+            if let Err(message) = self.rec.preview_request(&self.prefs).and_then(|req| screencraft_capture::screen_geometry(&req)) {
+                self.rec.show_error(message);
+                return Err("Window capture is unavailable. Check get_capture_setup for details.");
+            }
         }
         if self.rec.mode == Mode::Area && (self.rec.area.is_none() || self.area_picker.is_some()) {
             if !from_mcp && self.area_picker.is_none() {
@@ -564,12 +569,17 @@ impl App {
                 self.rec.show_error(e);
             }
         }
-        if self.rec.mode.is_private() && matches!(self.rec.phase, Phase::Recording | Phase::Confirm)
+        #[cfg(windows)]
+        if matches!(self.rec.phase, Phase::Recording | Phase::Confirm)
             && self.rec.stats.as_ref().is_some_and(|s| s.source_finished.load(std::sync::atomic::Ordering::Acquire)) {
-            self.finish_recording(ctx, false);
-            self.rec.show_error("Private desktop disconnected. Capture stopped.");
-            #[cfg(windows)]
-            {
+            if self.rec.mode == Mode::Window {
+                // A minimized WGC source stays connected. Only a terminal event should
+                // end the stream and finalize any local recording.
+                self.finish_recording(ctx, false);
+                self.rec.show_error("Window capture ended. The window closed or became unavailable.");
+            } else if self.rec.mode.is_private() {
+                self.finish_recording(ctx, false);
+                self.rec.show_error("Private desktop disconnected. Capture stopped.");
                 self.rec.private_source = None;
                 self.private = Default::default();
                 self.streams.revoke();
@@ -774,7 +784,7 @@ impl App {
             },
             Request::Status => Reply::Ok(Snapshot {
                 control: Some(ControlCapabilities::for_desktop()),
-                ..self.sessions.status(self.rec.phase, self.rec.elapsed_ms())
+                ..self.sessions.control_status(&self.rec)
             }),
             Request::Start => match self.rec.phase {
                 Phase::Idle => match self.begin_recording(ctx, true) {
@@ -783,7 +793,7 @@ impl App {
                 },
                 Phase::Starting if self.stop_on_start => Reply::Error("ScreenCraft is stopping the pending recording".into()),
                 Phase::Countdown | Phase::Starting => return self.sessions.wait_for_start(send),
-                Phase::Recording | Phase::Confirm => Reply::Ok(self.sessions.status(self.rec.phase, self.rec.elapsed_ms())),
+                Phase::Recording | Phase::Confirm => Reply::Ok(self.sessions.control_status(&self.rec)),
                 Phase::Finishing => Reply::Error("ScreenCraft is finishing the current recording".into()),
             },
             Request::AddMarker(params) => match self.sessions.validate_marker(self.rec.phase, &params.recording_id, &params.label) {
@@ -1123,8 +1133,9 @@ impl App {
         }
         let outline: Option<(PRect, &'static str)> = match (self.rec.phase, self.rec.mode, self.rec.area, &self.hover_window) {
             (Phase::Recording | Phase::Countdown | Phase::Starting | Phase::Confirm, Mode::Area, Some(a), _) => Some((a, "rec")),
-            // a window or a whole display: outline it too, so it is clear what is being recorded
-            // (the app's own windows are excluded from the capture, so this never appears in it)
+            // WGC supplies a border that follows the actual window. The picker snapshot
+            // below would leave a ScreenCraft outline at its previous position.
+            #[cfg(not(windows))]
             (Phase::Recording | Phase::Countdown | Phase::Starting | Phase::Confirm, Mode::Window, _, _) => self
                 .rec
                 .selected_window().filter(|w| !w.minimized)

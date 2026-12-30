@@ -177,10 +177,11 @@ impl RecordingServer {
     }
 
     /// Before starting, call get_capture_setup to check the source, bounds, source_error and warning.
-    /// On Windows, window capture records a fixed crop of the visible desktop. It may include
-    /// overlapping windows and stays at the original bounds if the selected window moves.
-    /// Check that the selected area is safe to record. This tool waits for the first frame and returns
-    /// the recording ID and active capture geometry when available. Repeated starts share the active session.
+    /// On Windows, capture_behavior "window" follows the selected window even when covered.
+    /// With older apps, missing behavior may mean a fixed desktop crop. Area mode records
+    /// everything visible in a fixed region. System audio can include other apps in either mode.
+    /// Check that the source is safe to record. This tool waits for the first frame and returns
+    /// the recording ID and initial geometry when available. Repeated starts share the active session.
     #[tool(annotations(
         destructive_hint = true,
         idempotent_hint = true,
@@ -194,7 +195,9 @@ impl RecordingServer {
     }
 
     /// Get the current recording state, recording ID, elapsed duration, and any saved paths.
-    /// When available, capture describes the geometry of the active session, even if the setup changes.
+    /// In capture, bounds and display information describe the start. Output dimensions stay fixed.
+    /// For window capture on Windows, check window_state and current_window_bounds at query time.
+    /// Minimized windows pause video updates while audio can continue. Closing the window ends capture.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_recording_status(
         &self,
@@ -280,16 +283,17 @@ impl RecordingServer {
 
     /// Before starting, inspect the selected source, logical and physical bounds, output size,
     /// input settings and warning. Resolve any source_error before starting.
-    /// On Windows, window capture uses a fixed visible desktop crop that may include overlaps
-    /// and stays at its original bounds if the window moves. Use get_recording_status for active geometry.
+    /// On Windows, capture_behavior "window" follows the selected window and excludes covering windows.
+    /// Resizing preserves aspect ratio with black bars as needed. A fixed_screen_region includes
+    /// whatever covers it. Use get_recording_status for active geometry.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn get_capture_setup(&self, context: RequestContext<RoleServer>) -> Result<Json<screencraft_control::CaptureSetup>, String> {
         run_request("get_capture_setup", Request::GetCaptureSetup, context).await
     }
 
     /// Take one JPEG preview of the selected source while idle, without audio or a recording project.
-    /// The returned image may contain private content, including overlapping windows in a Windows
-    /// window crop. Check the selection with get_capture_setup before requesting the image.
+    /// The image may contain private content. Display and area previews include covering windows.
+    /// Check the selection with get_capture_setup before requesting the image.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn preview_capture(&self, context: RequestContext<RoleServer>) -> Result<rmcp::model::CallToolResult, String> {
         use rmcp::model::{CallToolResult, ContentBlock};
@@ -375,7 +379,10 @@ impl RecordingServer {
         run_request("list_windows", Request::ListWindows(params), context).await
     }
 
-    /// Select a window for capture while idle. Send its PID when available to guard against reused IDs. Selection leaves focus and minimized state unchanged. Restore a minimized window manually and check source_error before capture. Windows recordings use a fixed crop of the visible desktop, including any overlapping windows. Requires agent-recording consent and is unavailable in private mode.
+    /// Select a window while idle. Send its PID when available to guard against reused IDs.
+    /// Selection leaves focus and minimized state unchanged. Restore a minimized window manually
+    /// and check source_error before capture. Windows Graphics Capture follows the window without
+    /// falling back to desktop capture. Requires agent-recording consent and is unavailable in private mode.
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = true,
@@ -430,7 +437,8 @@ impl ServerHandler for RecordingServer {
         let capabilities = capabilities.enable_tool_list_changed();
         let instructions = "Control recording and export guided edits in the desktop app. Before recording, use \
             get_capture_setup when available to check bounds, source_error and warning. After start, \
-            use the session's capture field for geometry. Installed Windows bench checks work \
+            check get_recording_status for current_window_bounds when available. The capture.bounds \
+            field describes the initial geometry. Installed Windows bench checks work \
             independently with synthetic data.";
         #[cfg(windows)]
         let instructions = format!(
@@ -661,13 +669,19 @@ mod tests {
                 "display_pixel_area": { "display_id": 2, "x": 560, "y": 120, "width": 640, "height": 480 },
                 "pixels_per_point": 1.0,
                 "output": { "width": 640, "height": 480, "fps": 30 },
-                "capture_behavior": "fixed_screen_region",
-                "occlusion_sensitive": true,
-                "warning": "Overlapping windows may be recorded."
+                "capture_behavior": "window",
+                "occlusion_sensitive": false,
+                "warning": "Minimizing pauses video updates."
             }
         });
         let started: RecordingStatus = rmcp::serde_json::from_value(response.clone()).unwrap();
-        let mut desktop_response = response.clone();
+        let mut moved = response.clone();
+        moved["capture"]["window_state"] = json!("available");
+        moved["capture"]["current_window_bounds"] = json!({
+            "x": 180, "y": -100, "width": 900, "height": 700,
+            "units": "physical_pixels", "origin": "virtual_desktop"
+        });
+        let mut desktop_response = moved.clone();
         desktop_response["control"] = json!(ControlCapabilities {
             protocol_version: CONTROL_PROTOCOL_VERSION,
             app_version: None,
@@ -679,13 +693,14 @@ mod tests {
             .unwrap();
 
         use rmcp::handler::server::tool::IntoCallToolResult;
-        for reply in [started, status] {
+        for (reply, expected) in [(started, response), (status, moved)] {
             let rmcp::model::CallToolResponse::Complete(result) = Json(reply).into_call_tool_result().unwrap() else {
                 panic!("expected a completed recording response");
             };
             let wire = rmcp::serde_json::to_value(result).unwrap();
-            assert_eq!(wire["structuredContent"], response);
-            assert_eq!(wire["content"][0]["text"], response.to_string());
+            assert_eq!(wire["structuredContent"], expected);
+            let text = wire["content"][0]["text"].as_str().unwrap();
+            assert_eq!(rmcp::serde_json::from_str::<rmcp::serde_json::Value>(text).unwrap(), expected);
         }
     }
 
@@ -693,9 +708,13 @@ mod tests {
     fn recording_tools_have_structured_results() {
         let router = RecordingServer::tool_router();
         let setup = router.get("get_capture_setup").unwrap();
-        assert!(setup.output_schema.as_ref().unwrap()["properties"].get("warning").is_some());
+        for field in ["warning", "capture_behavior", "occlusion_sensitive"] {
+            assert!(setup.output_schema.as_ref().unwrap()["properties"].get(field).is_some());
+        }
         let start = router.get("start_recording").unwrap().description.as_deref().unwrap();
-        assert!(start.contains("get_capture_setup") && start.contains("overlapping windows"));
+        assert!(start.contains("get_capture_setup") && start.contains("follows the selected window"));
+        let status = router.get("get_recording_status").unwrap().description.as_deref().unwrap();
+        assert!(status.contains("current_window_bounds") && status.contains("window_state"));
         assert_eq!(router.get("preview_capture").unwrap().annotations.as_ref().unwrap().read_only_hint, Some(true));
         assert!(router.get("add_marker").unwrap().output_schema.as_ref().unwrap()["properties"].get("timestamp_ms").is_some());
         assert!(router.get("take_screenshot").is_some());

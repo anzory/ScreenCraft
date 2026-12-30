@@ -12,6 +12,8 @@ use macos as platform;
 mod windows;
 #[cfg(windows)]
 use windows as platform;
+#[cfg(windows)]
+pub use windows::WindowTarget;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
@@ -35,6 +37,16 @@ pub fn accessibility_trusted() -> bool {
 pub struct InputTracker(platform::InputTracker);
 
 impl InputTracker {
+    /// Keep window input in the fixed recording coordinate system, even across resizes.
+    #[cfg(windows)]
+    pub fn start_window(
+        target: WindowTarget,
+        info: &crate::StartInfo,
+        stop_time: std::sync::Arc<std::sync::OnceLock<u64>>,
+    ) -> Self {
+        Self(platform::InputTracker::start_window(target, info, stop_time))
+    }
+
     /// Start logging. `display_id` selects the coordinate space on platforms that need one.
     pub fn start(display_id: Option<u32>) -> Self {
         #[cfg(target_os = "macos")]

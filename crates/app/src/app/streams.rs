@@ -474,8 +474,10 @@ impl App {
                         .changed();
                     if self.rec.mode.is_private() {
                         ui.label("Private desktop · video only. Local camera, audio and cursor overlays are disabled.");
+                    } else if cfg!(windows) && self.rec.mode == Mode::Window {
+                        ui.label("Follows the selected window. Minimizing freezes the image. System audio includes other apps.");
                     } else {
-                        ui.label("Uses the recorder’s selected source and inputs. Window capture on Windows includes overlapping windows.");
+                        ui.label("Uses the recorder’s selected source and inputs.");
                     }
                 });
             });

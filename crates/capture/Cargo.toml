@@ -3,7 +3,7 @@ name = "screencraft-capture"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Platform screen capture backends (ScreenCaptureKit, DXGI Desktop Duplication, PipeWire) and input logging"
+description = "Platform screen capture backends (ScreenCaptureKit, Windows Graphics Capture, DXGI Desktop Duplication, PipeWire) and input logging"
 
 [dependencies]
 screencraft-core = { path = "../core" }
@@ -22,6 +22,8 @@ objc2-foundation = "0.3.2"
 [target.'cfg(windows)'.dependencies]
 log = "0.4"
 windows = { version = "0.62", features = [
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
@@ -36,6 +38,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_System_Memory",
     "Win32_System_SystemInformation",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

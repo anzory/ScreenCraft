@@ -141,7 +141,7 @@ fn exe_name(pid: u32) -> String {
     }
 }
 
-fn window_process(hwnd: HWND) -> Result<u32, String> {
+pub(crate) fn window_process(hwnd: HWND) -> Result<u32, String> {
     let mut pid = 0;
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -166,17 +166,25 @@ fn window_process(hwnd: HWND) -> Result<u32, String> {
     Ok(pid)
 }
 
-/// Re-check the live HWND before deriving capture geometry from it.
-pub fn validate_window(id: u32, process_id: Option<u32>) -> Result<(), String> {
+/// Live virtual-desktop bounds, or None for a minimized window. Never activate or restore it.
+pub fn window_status(id: u32, process_id: Option<u32>) -> Result<Option<(i32, i32, i32, i32)>, String> {
     let hwnd = HWND(id as usize as *mut core::ffi::c_void);
     let pid = window_process(hwnd)?;
     if process_id.is_some_and(|expected| expected != pid) {
         return Err("The selected window changed. Choose a window again.".into());
     }
     if unsafe { IsIconic(hwnd).as_bool() } {
-        return Err("The selected window is minimized. Restore it before capturing.".into());
+        return Ok(None);
     }
-    Ok(())
+    let frame = window_frame(hwnd).ok_or("Cannot read the selected window bounds.")?;
+    Ok(Some(frame))
+}
+
+/// Re-check the live HWND before deriving capture geometry from it.
+pub fn validate_window(id: u32, process_id: Option<u32>) -> Result<(), String> {
+    window_status(id, process_id)?
+        .map(|_| ())
+        .ok_or_else(|| "The selected window is minimized. Restore it before capturing.".into())
 }
 
 fn restored_frame(hwnd: HWND, monitor: HMONITOR) -> Option<(i32, i32, i32, i32)> {

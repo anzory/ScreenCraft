@@ -30,8 +30,11 @@ impl Recorder {
     }
 
     pub(crate) fn capture_setup(&self, prefs: &Prefs) -> CaptureSetup {
+        let (behavior, occlusion_sensitive) = self.mode.capture_behavior();
         let mut setup = CaptureSetup {
             mode: self.mode.name().into(),
+            capture_behavior: Some(behavior.into()),
+            occlusion_sensitive,
             window_id: (self.mode == Mode::Window).then_some(self.window).flatten(),
             window_title: self.selected_window_title(),
             display_id: None,

@@ -71,9 +71,20 @@ pub enum Mode {
 }
 
 impl Mode {
+    pub(crate) fn capture_behavior(self) -> (&'static str, Option<bool>) {
+        match self {
+            Mode::Camera => ("camera", Some(false)),
+            #[cfg(windows)]
+            Mode::PrivateDesktop => ("published_canvas", Some(false)),
+            _ if cfg!(target_os = "linux") => ("portal", None),
+            Mode::Window if cfg!(any(windows, target_os = "macos")) => ("window", Some(false)),
+            _ => ("fixed_screen_region", Some(true)),
+        }
+    }
+
     pub(crate) fn capture_warning(self) -> Option<String> {
         (cfg!(windows) && self == Mode::Window).then(|| {
-            "Windows captures a fixed region of the visible desktop. Moving or resizing the selected window does not change the crop. Overlapping windows can appear in the recording.".into()
+            "Windows Graphics Capture follows the window. Resizing preserves its aspect ratio within the fixed video size, adding black bars as needed. Minimizing pauses video updates while audio can continue. Closing the window ends capture. System audio includes other apps.".into()
         })
     }
 
@@ -519,7 +530,10 @@ impl Recorder {
         let stamp = timestamp();
         let target = self.capture_target(prefs)?;
         let local = !target.private_desktop();
-        if !local { screencraft_capture::screen_geometry(&self.preview_request(prefs)?)?; }
+        // Recheck the source after the countdown, before creating a project directory.
+        if !local || (cfg!(windows) && self.mode == Mode::Window) {
+            screencraft_capture::screen_geometry(&self.preview_request(prefs)?)?;
+        }
         let package = if live {
             Package::open(PathBuf::new())
         } else {

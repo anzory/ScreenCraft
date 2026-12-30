@@ -71,8 +71,14 @@ Cursor and camera-motion settings:
 - In **Window**, search by title, app or process ID. The list refreshes automatically.
   Click a row and choose **Select**, or double-click it. **Esc** keeps the previous source.
   Windows also lists inactive and minimized windows. Restore a minimized window manually
-  before capture. Keep it visible and uncovered throughout recording. The Windows recorder
-  captures a fixed desktop rectangle even when the window moves.
+  before capture. In this development build, Windows Graphics Capture (WGC) follows the
+  selected window even behind another app. Resizing fits the image into the original
+  video dimensions with black bars when needed. Minimizing holds the last image while
+  audio can continue. Closing the window ends capture. A separate dialog or pop-up
+  may have its own window and be absent from the video. If WGC is unavailable,
+  ScreenCraft reports an error without switching to desktop pixels.
+  **0.5.0 Stable still records a fixed desktop rectangle.** Keep the window in place
+  and uncovered when using that release.
 - In **Area**, drag to select a rectangle. Press **Esc**, right-click or choose **Cancel**
   to dismiss the picker. Switching to another window also cancels the drag. After selection,
   press **Esc** in the idle recorder to clear the rectangle. Choose a new area before recording.
@@ -119,16 +125,15 @@ software codecs are deterministic. ScreenCraft bundles **no H.264 codec**; see [
 
 ### Windows x64 Stable
 
-ScreenCraft 0.5.0 Stable is a local Windows 10 and 11 x64 release from
-the [anzory/ScreenCraft fork](https://github.com/anzory/ScreenCraft). Get the
-files from the local release handoff. The upstream website serves upstream builds.
+Download [ScreenCraft 0.5.0 Stable for Windows 10 and 11 x64](https://github.com/anzory/ScreenCraft/releases/tag/v0.5.0)
+from the fork's GitHub releases. The upstream website serves upstream builds.
 The fork's Windows packages have the upstream update check disabled.
 
 | File | Use |
 | --- | --- |
 | `ScreenCraft-0.5.0-Windows-x64.exe` | Per-user installer. The default destination is `%LOCALAPPDATA%\Programs\ScreenCraft`. SmartScreen may warn about the unsigned installer. |
 | `ScreenCraft-0.5.0-Windows-x64-Portable.zip` | Extract all files into one directory and run `screencraft.exe` there. |
-| `SHA256SUMS.txt` | Compare the package hashes against the results from PowerShell's `Get-FileHash -Algorithm SHA256`. |
+| SHA-256 in the release notes | Compare the package hashes against the results from PowerShell's `Get-FileHash -Algorithm SHA256`. |
 
 Before upgrading from 0.5.0-rc.2, stop any recording or live stream and let
 ScreenCraft finish saving. Choose **Exit ScreenCraft** in the system tray if
@@ -309,7 +314,7 @@ The MCP server keeps its standard input and output for the client.
 | Crate | What it does |
 | --- | --- |
 | `screencraft-core` (`crates/core`) | Pure Rust: project model, spring physics, timeline mapping, auto-zoom generation, per-frame camera / cursor render track. |
-| `screencraft-capture` | One `Capturer` per platform (ScreenCaptureKit, DXGI Desktop Duplication, PipeWire + portal), constant-frame-rate resampler, cursor / click / key logging. |
+| `screencraft-capture` | ScreenCaptureKit, Windows Graphics Capture for individual windows, DXGI Desktop Duplication for displays and areas, PipeWire + portal, constant-frame-rate resampler, cursor / click / key logging. |
 | `screencraft-audio` | cpal microphone and loopback streams on a shared clock, and the pure `StreamAligner` that turns timestamped blocks into gap-free 48 kHz stereo. |
 | `screencraft-encode` | Sans-I/O: BGRA to I420, AV1 / VP9 and Opus encoders, the operating system's H.264 (VideoToolbox / Media Foundation), MP4 and WebM muxers that emit `WriteAt` operations, an MP4 demuxer (including fragmented MP4) and the `Exporter` state machine. |
 | `screencraft-render` | The wgpu compositor (WGSL), the CPU-side scene builder and the tiny-skia overlays (device frames, annotations, captions). Shared by the preview and the exporter. |
