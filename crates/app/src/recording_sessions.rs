@@ -7,6 +7,11 @@ use screencraft_control::{
 use screencraft_engine::Finished;
 use std::collections::HashMap;
 
+#[cfg(all(test, windows))]
+mod wgc_recording;
+#[cfg(all(test, windows))]
+mod wgc_stream_probe;
+
 fn desktop_bounds(x: i32, y: i32, width: u32, height: u32) -> CaptureBounds {
     CaptureBounds {
         x,

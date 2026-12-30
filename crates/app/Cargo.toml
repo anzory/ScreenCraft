@@ -48,3 +48,6 @@ whisper-rs = { version = "0.16", features = ["metal"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_HiDpi"] }

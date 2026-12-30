@@ -99,7 +99,7 @@ impl Publisher {
         )
     }
 
-    fn launch(
+    pub(crate) fn launch(
         executable: PathBuf,
         config: &StreamProfile,
         first: LiveFrame,

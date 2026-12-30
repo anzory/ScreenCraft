@@ -243,13 +243,18 @@ impl Recording {
             }
             _ => create_capturer(),
         };
-        if stream_only { Self::start_inner(opts, capturer, true) } else { Self::start_with(opts, capturer) }
+        if stream_only { Self::start_inner(opts, capturer, true, false) } else { Self::start_package(opts, capturer, true) }
     }
 
-    /// Like `start`, with a caller-supplied capture backend (tests, synthetic sources).
+    /// Record a caller-supplied source without installing desktop input hooks.
+    /// Synthetic and isolated backends do not own the active desktop.
     pub fn start_with(opts: RecordOptions, capturer: Box<dyn Capturer>) -> Result<Self, String> {
+        Self::start_package(opts, capturer, false)
+    }
+
+    fn start_package(opts: RecordOptions, capturer: Box<dyn Capturer>, track_input: bool) -> Result<Self, String> {
         let dir = opts.output.dir.clone();
-        let r = Self::start_inner(opts, capturer, false);
+        let r = Self::start_inner(opts, capturer, false, track_input);
         if r.is_err() {
             // Don't leave an empty package folder behind after a failed start.
             let _ = std::fs::remove_file(dir.join("screen.mp4"));
@@ -260,10 +265,10 @@ impl Recording {
 
     /// Headless live-only session using a caller-supplied capture backend.
     pub fn start_live_with(opts: RecordOptions, capturer: Box<dyn Capturer>) -> Result<Self, String> {
-        Self::start_inner(opts, capturer, true)
+        Self::start_inner(opts, capturer, true, false)
     }
 
-    fn start_inner(mut opts: RecordOptions, mut capturer: Box<dyn Capturer>, stream_only: bool) -> Result<Self, String> {
+    fn start_inner(mut opts: RecordOptions, mut capturer: Box<dyn Capturer>, stream_only: bool, track_input: bool) -> Result<Self, String> {
         let camera_only = matches!(opts.target, Target::Camera { .. });
         let private = opts.target.private_desktop();
         let window = cfg!(windows) && matches!(opts.target, Target::Window(_));
@@ -314,10 +319,10 @@ impl Recording {
         // fall back to logging the desktop or a new window reusing its HWND.
         #[cfg(windows)]
         let window_target = match &opts.target {
-            Target::Window(id) if !stream_only => screencraft_capture::input::WindowTarget::new(*id),
+            Target::Window(id) if track_input => screencraft_capture::input::WindowTarget::new(*id),
             _ => None,
         };
-        let tracker = (!private && !camera_only && !stream_only && !window).then(|| {
+        let tracker = (track_input && !private && !camera_only && !window).then(|| {
             InputTracker::start(match &opts.target {
                 Target::Display(d) => *d,
                 Target::Area { display, .. } => *display,
