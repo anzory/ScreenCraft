@@ -14,7 +14,7 @@
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-native-0EA5C6?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <img alt="Version 0.5.0" src="https://img.shields.io/badge/version-0.5.0-5b6ee1?style=flat-square">
+  <img alt="Version 0.6.0" src="https://img.shields.io/badge/version-0.6.0-5b6ee1?style=flat-square">
   <img alt="Windows Stable" src="https://img.shields.io/badge/Windows-stable-2f855a?style=flat-square">
   <img alt="Pure Rust engines" src="https://img.shields.io/badge/engines-Rust%20%2B%20wgpu-2f9a72?style=flat-square">
 </p>
@@ -68,7 +68,7 @@ Cursor and camera-motion settings:
   inputs, output quality and projects. Use **Back** or **Esc** to leave a picker.
   ScreenCraft remembers the window position and size. On Windows it checks the monitor's
   work area when restoring the window so the title bar stays accessible.
-- In the Windows development build, click the eye beside **Record** to preview
+- On Windows, click the eye beside **Record** to preview
   the selected source inside the recorder. Resize the panel for a larger view.
   The preview uses reduced resolution and shows the source before overlays.
   It does not record, start a stream, save frames or request audio.
@@ -78,15 +78,13 @@ Cursor and camera-motion settings:
 - In **Window**, search by title, app or process ID. The list refreshes automatically.
   Click a row and choose **Select**, or double-click it. **Esc** keeps the previous source.
   Windows also lists inactive and minimized windows. Restore a minimized window manually
-  before capture. In this development build, Windows Graphics Capture (WGC) follows the
+  before capture. On supported Windows builds, Windows Graphics Capture (WGC) follows the
   selected window even behind another app. Resizing fits the image into the original
   video dimensions with black bars when needed. Minimizing holds the last image while
   audio can continue. Closing the window ends capture. A separate dialog or pop-up
   may have its own window and be absent from the video. If WGC is unavailable,
   ScreenCraft reports an error without switching to desktop pixels.
-  **0.5.0 Stable still records a fixed desktop rectangle.** Keep the window in place
-  and uncovered when using that release.
-- To capture one application's sound in the Windows development build, choose
+- To capture one application's sound on Windows, choose
   **Window**, select the window, then open the audio menu and choose **Selected app only**.
   Windows [process loopback](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)
   requires build 20348 or later. It includes the owning process and its children,
@@ -143,17 +141,17 @@ software codecs are deterministic. ScreenCraft bundles **no H.264 codec**; see [
 
 ### Windows x64 Stable
 
-Download [ScreenCraft 0.5.0 Stable for Windows 10 and 11 x64](https://github.com/anzory/ScreenCraft/releases/tag/v0.5.0)
+Download [ScreenCraft 0.6.0 Stable for Windows 10 and 11 x64](https://github.com/anzory/ScreenCraft/releases/tag/v0.6.0)
 from the fork's GitHub releases. The upstream website serves upstream builds.
 The fork's Windows packages have the upstream update check disabled.
 
 | File | Use |
 | --- | --- |
-| `ScreenCraft-0.5.0-Windows-x64.exe` | Per-user installer. The default destination is `%LOCALAPPDATA%\Programs\ScreenCraft`. SmartScreen may warn about the unsigned installer. |
-| `ScreenCraft-0.5.0-Windows-x64-Portable.zip` | Extract all files into one directory and run `screencraft.exe` there. |
+| `ScreenCraft-0.6.0-Windows-x64.exe` | Per-user installer. The default destination is `%LOCALAPPDATA%\Programs\ScreenCraft`. SmartScreen may warn about the unsigned installer. |
+| `ScreenCraft-0.6.0-Windows-x64-Portable.zip` | Extract all files into one directory and run `screencraft.exe` there. |
 | SHA-256 in the release notes | Compare the package hashes against the results from PowerShell's `Get-FileHash -Algorithm SHA256`. |
 
-Before upgrading from 0.5.0-rc.2, stop any recording or live stream and let
+Before upgrading, stop any recording or live stream and let
 ScreenCraft finish saving. Choose **Exit ScreenCraft** in the system tray if
 the running version has a tray icon, or quit from the recorder. Disconnect MCP
 clients using the CLI before replacing the files. Update the desktop app and CLI
@@ -164,9 +162,10 @@ benchmark helper and app-local x64 Visual C++ runtime. The live publisher runs
 without Python or an external FFmpeg executable.
 
 - Use the recorder and editor for display, window, area or camera capture and
-  editable projects. In 0.5.0 Stable, screen capture uses DXGI Desktop Duplication and
-  system audio uses WASAPI loopback. Ordinary window capture records the visible
-  screen rectangle, including overlapping windows.
+  editable projects. Display and area capture use DXGI Desktop Duplication.
+  Window capture requires WGC with window interop and cursor control. Some older
+  Windows 10 builds and virtual sessions lack these capabilities. System audio
+  uses WASAPI loopback. **Selected app only** requires Windows build 20348 or later.
 - Set up the installed CLI in Codex for capture controls, screenshots, markers,
   guided exports and synthetic checks. Recording requires explicit app permission.
   The Windows CLI lists [29 MCP tools](mcp/README.md#windows-app-controls).
@@ -194,7 +193,7 @@ packaging.
 powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -ReleaseDir dist
 ```
 
-This creates a new `dist\0.5.0` directory with both packages and
+This creates a new `dist\0.6.0` directory with both packages and
 `SHA256SUMS.txt`. Choose a different parent directory to keep multiple builds.
 
 ### Upstream macOS downloads

@@ -40,7 +40,7 @@ With the desktop app closed, ask Codex to call `list_bench_scenarios`, run
 For the optional synthetic video check, select `audio_mjpeg`. Both scenarios
 run without recorder or stream permission.
 
-For desktop capture with **0.5.0 Stable**, open ScreenCraft manually or use the
+For desktop capture with **0.6.0 Stable**, open ScreenCraft manually or use the
 [app controls](#windows-app-controls), then enable **Allow agent recording**
 on the recorder bar or in the tray.
 Both [private desktop connections](#private-desktop-on-windows) and
@@ -56,7 +56,7 @@ codex mcp add screencraft -- (Resolve-Path .\target\release\screencraft-cli.exe)
 
 ### Windows app controls
 
-Use the desktop app and CLI from the same **Windows 0.5.0 Stable** package in
+Use the desktop app and CLI from the same **Windows 0.6.0 Stable** package in
 one directory. Reconnect your MCP client after replacing the CLI. This CLI
 always lists **29 tools**, even when ScreenCraft is closed or agent recording
 is off. It checks support and access when you call a tool. Listing tools
@@ -130,7 +130,7 @@ why. Retrieve the latest result before starting another run or disconnecting.
 
 ## Recording
 
-The **Windows 0.5.0 Stable CLI** keeps its [tool list](#windows-app-controls)
+The **Windows 0.6.0 Stable CLI** keeps its [tool list](#windows-app-controls)
 fixed. The **macOS and Linux CLIs** adjust the list to
 the running app and notify clients when it changes. When the app is closed
 or access is off, those CLIs still list the three basic recording commands.
@@ -187,7 +187,7 @@ and are unavailable in private mode.
 
 ### Application audio on Windows
 
-The development build supports process loopback on Windows build 20348 or later.
+ScreenCraft 0.6.0 supports process loopback on Windows build 20348 or later.
 With device audio already enabled, take both IDs from the same `list_windows`
 entry. For example, a request to restrict device audio to a selected process tree
 can use these arguments.
@@ -220,11 +220,11 @@ before recording. If authorized, `preview_capture` can show the selection while
 idle. Its image may contain private information.
 
 **Check the reported behavior, especially when using an older Windows recorder.**
-In 0.5.0 Stable, window capture records a fixed desktop rectangle. Moving the
+In the previous 0.5.0 Stable release, window capture records a fixed desktop rectangle. Moving the
 window leaves the crop in place and covering windows can appear in the video.
 When setup omits `capture_behavior`, assume this limitation until verified.
 
-The development build uses Windows Graphics Capture (WGC) for `window` sources.
+ScreenCraft 0.6.0 uses Windows Graphics Capture (WGC) for `window` sources.
 With `capture_behavior: "window"` and `occlusion_sensitive: false`, moving or covering
 the selected window does not change the target. Separate dialog windows may be
 excluded. Resizing fits the image into a fixed video canvas. Minimizing holds the
@@ -318,7 +318,7 @@ depends on the desktop environment. Windows and macOS request exclusion of the
 recorder window from screen capture. On Linux the bar can appear in a recording
 of the entire display.
 
-On Windows 0.5.0 Stable, a hidden recorder reappears for the countdown.
+On Windows 0.6.0 Stable, a hidden recorder reappears for the countdown.
 The tray cannot hide an MCP recording or a live stream. Clearing **Allow agent
 recording** on the panel, in settings or in the Windows tray cancels an MCP
 countdown, stops and saves an active MCP recording and ends agent streams.
