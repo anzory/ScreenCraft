@@ -73,6 +73,8 @@ impl Recorder {
             .find(|d| d.id == area.display_id)
             .ok_or("Unknown display_id. Call list_displays to choose a current display.")?;
         let rect = selection(area, display)?;
+        #[cfg(windows)]
+        self.close_source_preview();
         self.display = Some(area.display_id);
         self.area = Some(rect);
         self.mode = Mode::Area;

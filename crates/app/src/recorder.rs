@@ -1,6 +1,10 @@
 //! Recorder controls for the native window, compact HUD and MCP indicator.
 
 mod adaptive;
+#[cfg(windows)]
+mod source_preview;
+#[cfg(windows)]
+mod preview_view;
 #[cfg(all(test, windows))]
 mod application_audio_tests;
 #[cfg(test)]
@@ -25,7 +29,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub const BAR_W: f32 = 1552.0;
+pub const BAR_W: f32 = 1552.0 + adaptive::PREVIEW_WIDTH;
 const MCP_PANEL_W: f32 = 504.0;
 const MCP_ANNOUNCEMENT_H: f32 = 96.0;
 const MCP_ROW_H: f32 = 52.0;
@@ -338,6 +342,8 @@ pub struct Recorder {
     last_menu_close: Option<(MenuKind, Instant)>,
     pub finished: Option<Finished>,
     pub live: crate::live::Live,
+    #[cfg(windows)]
+    source_preview: Option<source_preview::Preview>,
 }
 
 impl Recorder {
@@ -392,11 +398,20 @@ impl Recorder {
             last_menu_close: None,
             finished: None,
             live: crate::live::Live::new(ctx),
+            #[cfg(windows)]
+            source_preview: None,
         }
     }
 
     pub fn show_error(&mut self, msg: impl Into<String>) {
         self.error = Some((msg.into(), Instant::now()));
+    }
+
+    pub(crate) fn preview_open(&self) -> bool {
+        #[cfg(windows)]
+        { self.source_preview.is_some() }
+        #[cfg(not(windows))]
+        { false }
     }
 
     pub(crate) fn drain_probes(&mut self, prefs: &Prefs) {
@@ -491,6 +506,8 @@ impl Recorder {
     }
 
     pub(crate) fn select_window(&mut self, w: &WindowInfo) {
+        #[cfg(windows)]
+        self.close_source_preview();
         self.close_menu();
         self.mode = Mode::Window;
         self.window = Some(w.id);
@@ -869,6 +886,10 @@ impl Recorder {
     /// Draw the whole window content. `ui` is the root ui of the bar window.
     pub fn show(&mut self, ui: &mut egui::Ui, prefs: &mut Prefs) -> Action {
         self.mcp_banner_drawn = false;
+        #[cfg(windows)]
+        if self.show_source_preview(ui, prefs) {
+            return Action::None;
+        }
         if self.agent_panel() {
             return self.draw_mcp_panel(ui);
         }

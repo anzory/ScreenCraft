@@ -8,7 +8,7 @@ use screencraft_engine::{DeviceAudio, Finished};
 use std::collections::HashMap;
 
 #[cfg(all(test, windows))]
-mod wgc_recording;
+pub(crate) mod wgc_recording;
 #[cfg(all(test, windows))]
 mod wgc_stream_probe;
 

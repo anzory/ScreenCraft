@@ -17,7 +17,7 @@ use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-struct Fixture(Child);
+pub(crate) struct Fixture(pub(crate) Child);
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -88,7 +88,7 @@ impl Capturer for WithTone {
     }
 }
 
-fn fixture(audio: bool) -> (Fixture, Vec<u32>, BufReader<std::process::ChildStdout>) {
+pub(crate) fn fixture(audio: bool) -> (Fixture, Vec<u32>, BufReader<std::process::ChildStdout>) {
     use windows_sys::Win32::UI::HiDpi::{
         SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };

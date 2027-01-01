@@ -9,7 +9,8 @@ const CONTROL_HEIGHT: f32 = 34.0;
 const SOURCE_WIDTH: f32 = 300.0;
 const INPUT_WIDTH: f32 = 282.0;
 const OUTPUT_WIDTH: f32 = 322.0;
-const RECORDING_WIDTH: f32 = 192.0;
+pub(super) const PREVIEW_WIDTH: f32 = if cfg!(windows) { 40.0 } else { 0.0 };
+const RECORDING_WIDTH: f32 = 192.0 + PREVIEW_WIDTH;
 const WINDOW_WIDTH: f32 = 376.0;
 const GROUP_WIDTHS: [f32; 5] = [
     SOURCE_WIDTH,
@@ -435,7 +436,22 @@ impl Recorder {
             action = Action::Screenshot;
         }
 
-        let rect = Rect::from_min_max(Pos2::new(origin.x + 100.0, origin.y), group.right_bottom());
+        #[cfg(windows)]
+        {
+            let rect = Rect::from_min_size(origin + Vec2::new(100., 0.), Vec2::splat(CONTROL_HEIGHT));
+            let response = ui.interact(rect, ui.id().with("source-preview"), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(
+                egui::WidgetType::Button, ui.is_enabled(), "Preview source",
+            ));
+            ui.painter().rect_filled(rect, 8., Color32::from_white_alpha(if response.hovered() { 36 } else { 14 }));
+            icons::paint(ui, "eye", rect.shrink(7.), TEXT);
+            if response.on_hover_text("Preview the selected source without recording")
+                .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+            {
+                self.open_source_preview(prefs);
+            }
+        }
+        let rect = Rect::from_min_max(Pos2::new(origin.x + 100.0 + PREVIEW_WIDTH, origin.y), group.right_bottom());
         let response = ui.interact(
             rect,
             ui.id().with("rec"),

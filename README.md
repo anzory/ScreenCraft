@@ -68,6 +68,13 @@ Cursor and camera-motion settings:
   inputs, output quality and projects. Use **Back** or **Esc** to leave a picker.
   ScreenCraft remembers the window position and size. On Windows it checks the monitor's
   work area when restoring the window so the title bar stays accessible.
+- In the Windows development build, click the eye beside **Record** to preview
+  the selected source inside the recorder. Resize the panel for a larger view.
+  The preview uses reduced resolution and shows the source before overlays.
+  It does not record, start a stream, save frames or request audio.
+  Choose **Back** or press **Esc** to return without clearing an area selection.
+  Minimizing the recorder, hiding it in the tray or starting a recording closes
+  the preview. If the selected window is minimized, restore it and reopen the preview.
 - In **Window**, search by title, app or process ID. The list refreshes automatically.
   Click a row and choose **Select**, or double-click it. **Esc** keeps the previous source.
   Windows also lists inactive and minimized windows. Restore a minimized window manually

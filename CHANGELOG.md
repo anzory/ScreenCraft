@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On Windows, the eye button next to **Record** opens a live source preview
+  inside the recorder. **Back** and **Esc** return to the controls. The preview
+  stops when the recorder is hidden or recording begins.
+
 - In Windows **Window** mode, **Selected app only** records the sound of the
   window's process and its children on Windows build 20348 or later. The same
   selection applies to live outputs that support audio. The microphone remains

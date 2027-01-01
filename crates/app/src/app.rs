@@ -419,6 +419,8 @@ impl App {
         if from_mcp {
             ctx.send_viewport_cmd(ViewportCommand::Title("ScreenCraft — MCP recording".into()));
         }
+        #[cfg(windows)]
+        self.rec.close_source_preview();
         self.rec.phase = Phase::Countdown;
         self.rec.countdown_at = Some(Instant::now());
         ctx.request_repaint();
@@ -426,6 +428,8 @@ impl App {
     }
 
     fn start_capture(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        self.rec.close_source_preview();
         if (self.rec.mcp_indicator() && !self.rec.mcp_banner_drawn)
             || ((self.rec.mcp_indicator() || self.streams.active) && !self.indicator_visible(ctx)) {
             self.rec.phase = Phase::Idle;
@@ -872,6 +876,10 @@ impl eframe::App for App {
         #[cfg(windows)]
         self.pump_tray(ctx);
         let close = ctx.input(|i| i.viewport().close_requested());
+        #[cfg(windows)]
+        if close || self.tray_hidden() || ctx.input(|i| i.viewport().minimized == Some(true)) {
+            self.rec.close_source_preview();
+        }
         if close && self.rec.phase == Phase::Idle && self.area_picker.is_some() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.cancel_area(ctx);
@@ -935,6 +943,10 @@ impl App {
         self.rec.parked = had_editors;
         #[cfg(windows)]
         if self.tray.show_with_editor { self.rec.parked = false; }
+        #[cfg(windows)]
+        if self.rec.parked || self.area_picker.is_some() || self.window_picker.is_some() || self.private.open {
+            self.rec.close_source_preview();
+        }
         if self.headless { self.rec.drain_probes(&self.prefs); }
         if !self.tray_hidden() {
             self.rec.refresh(&self.prefs);
@@ -964,7 +976,7 @@ impl App {
                 self.window_picker = None;
             } else if self.rec.menu.is_some() {
                 self.rec.close_menu();
-            } else if self.rec.mode == Mode::Area {
+            } else if self.rec.mode == Mode::Area && !self.rec.preview_open() {
                 // The recorder can retain focus while the picker opens. The
                 // click-through outline after a drag never owns keyboard focus.
                 self.cancel_area(&ctx);

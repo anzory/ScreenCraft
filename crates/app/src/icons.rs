@@ -30,6 +30,7 @@ pub fn markup(name: &str) -> &'static str {
         "appearance" => r#"<path d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/>"#,
         "cursor" => r#"<path d="M5 3l14 8-6 2-2 6z"/>"#,
         "still" => r#"<path d="M3 7h5l2-3h4l2 3h5v13H3z"/><circle cx="12" cy="13" r="4"/>"#,
+        "eye" => r#"<path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>"#,
         "camera" => r#"<rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3z"/>"#,
         "zoom" => r#"<circle cx="11" cy="11" r="6"/><path d="M21 21l-5-5M11 8v6M8 11h6"/>"#,
         "audio" => r#"<path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16 9a4 4 0 010 6"/>"#,

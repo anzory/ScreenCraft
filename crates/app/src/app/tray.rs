@@ -143,6 +143,7 @@ impl App {
             return false;
         }
         self.rec.close_menu();
+        self.rec.close_source_preview();
         self.tray.show_with_editor = false;
         self.tray.set_hidden(true);
         ctx.request_repaint();
