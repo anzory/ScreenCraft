@@ -88,9 +88,7 @@ impl Capturer for WithTone {
     }
 }
 
-#[test]
-#[ignore = "requires approval for two non-activating windows, local MJPEG and temporary MP4"]
-fn wgc_package_and_loopback() {
+fn fixture(audio: bool) -> (Fixture, Vec<u32>, BufReader<std::process::ChildStdout>) {
     use windows_sys::Win32::UI::HiDpi::{
         SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
@@ -112,15 +110,16 @@ fn wgc_package_and_loopback() {
                 "--test-threads=1",
             ])
             .env("SCREENCRAFT_WGC_CHILD", "1")
+            .env("SCREENCRAFT_WGC_AV", if audio { "pulse" } else { "" })
             .creation_flags(0x08000000)
-            .stdin(Stdio::null())
+            .stdin(if audio { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .spawn()
             .unwrap(),
     );
-    let mut output = BufReader::new(child.0.stdout.take().unwrap()).lines();
-    let line = output
-        .by_ref()
+    let mut output = BufReader::new(child.0.stdout.take().unwrap());
+    let line = (&mut output)
+        .lines()
         .map(Result::unwrap)
         .find(|s| s.starts_with("TEST_HWND "))
         .unwrap();
@@ -130,12 +129,106 @@ fn wgc_package_and_loopback() {
         .map(|s| s.parse().unwrap())
         .collect();
     let pid = child.0.id();
-    let id = ids[0];
-    let hwnd = id as usize as *mut _;
+    assert_eq!(ids.len(), 2);
     sleep(Duration::from_millis(450));
     for &h in &ids {
         monitors::validate_window(h, Some(pid)).unwrap();
     }
+    (child, ids, output)
+}
+
+#[test]
+#[ignore = "requires approval for two test windows, a quiet tone and a temporary MP4"]
+fn application_audio_sync() {
+    use std::io::Write;
+    assert_eq!(
+        std::env::var("SCREENCRAFT_TEST_PROCESS_ISOLATION").as_deref(),
+        Ok("1")
+    );
+    let (mut child, ids, _output) = fixture(true);
+    let pid = child.0.id();
+    let scratch = Scratch(
+        Package::create_in(&std::env::temp_dir(), &uuid::Uuid::new_v4().to_string()).unwrap(),
+    );
+    let rec = Recording::start_with(
+        RecordOptions {
+            target: Target::Window(ids[0]),
+            fps: 30,
+            max_long_side: None,
+            device_audio: screencraft_engine::DeviceAudio::Application(pid),
+            microphone: false,
+            microphone_id: None,
+            output: scratch.0.clone(),
+            camera: None,
+            bitrate_kbps: Some(500),
+            hardware: HwPreference::Software,
+        },
+        create_capturer(),
+    )
+    .unwrap();
+    sleep(Duration::from_millis(650));
+    writeln!(child.0.stdin.take().unwrap(), "pulse").unwrap();
+    sleep(Duration::from_millis(1900));
+    assert!(!ids.contains(&(unsafe { GetForegroundWindow() } as usize as u32)));
+    monitors::validate_window(ids[0], Some(pid)).unwrap();
+    unsafe {
+        assert_ne!(PostMessageW(ids[0] as usize as *mut _, WM_CLOSE, 0, 0), 0);
+    }
+    assert!(child.0.wait().unwrap().success());
+    let until = Instant::now() + Duration::from_secs(3);
+    while !rec.stats.source_finished.load(Ordering::Acquire) {
+        assert!(
+            Instant::now() < until,
+            "recording continued after source closed"
+        );
+        sleep(Duration::from_millis(20));
+    }
+    let done = rec.stop().unwrap();
+    let path = done.package.screen_path(&done.project);
+    let mut video = VideoSource::open(&path).unwrap();
+    let mut bars = Vec::new();
+    for i in 0..video.frame_count {
+        let frame = video.frame(i).unwrap();
+        assert!(frame.y[54 * 192 + 96] > 130);
+        if frame.y[54 * 192 + 12] < 40 {
+            bars.push(i as f64 * 1000. / 30.);
+        }
+    }
+    let mut audio = AudioSource::open(Arc::new(Mp4File::open(&path).unwrap()), 0).unwrap();
+    let samples = audio.read(0., (done.duration_ms * 48.) as usize).unwrap();
+    let tone: Vec<_> = samples
+        .chunks_exact(960)
+        .enumerate()
+        .filter(|(_, s)| s.iter().map(|x| x * x).sum::<f32>() / 960. > 0.000001)
+        .map(|(i, _)| i as f64 * 10.)
+        .collect();
+    println!(
+        "video bars {:?}..{:?} ms, audio {:?}..{:?} ms, {} frames",
+        bars.first(),
+        bars.last(),
+        tone.first(),
+        tone.last(),
+        video.frame_count
+    );
+    assert!(
+        (85..=112).contains(&tone.len()),
+        "expected one second of tone"
+    );
+    assert!((22..=40).contains(&bars.len()), "missing visual pulse");
+    // Allow output device latency, 30 fps quantization and WGC resize latency.
+    let onset = tone[0] - bars[0];
+    let end = tone.last().unwrap() + 10. - (bars.last().unwrap() + 1000. / 30.);
+    println!("Audio minus video: onset {onset:.1} ms, end {end:.1} ms");
+    assert!(onset.abs() < 150. && end.abs() < 150.);
+}
+
+#[test]
+#[ignore = "requires approval for two non-activating windows, local MJPEG and temporary MP4"]
+fn wgc_package_and_loopback() {
+    let (mut child, ids, _output) = fixture(false);
+    let pid = child.0.id();
+    let id = ids[0];
+    let hwnd = id as usize as *mut _;
     let prefs = crate::prefs::Prefs::default();
     let mut panel = Recorder::new(&Default::default(), &prefs);
     panel.mode = Mode::Window;

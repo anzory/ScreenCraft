@@ -1,6 +1,6 @@
 //! Run only with explicit approval. Set SCREENCRAFT_WGC_TEST=synthetic-windows
 //! and run the compiled test with --ignored --exact window_survives_occlusion_and_resize.
-//! Only the two test windows are manipulated. No desktop pixels, audio or input hooks.
+//! Only the two test windows are manipulated. Audio requires the separate AV opt-in.
 #![cfg(windows)]
 
 use screencraft_audio::Clock;
@@ -112,6 +112,10 @@ fn wgc_fixture() {
         let cover = rectangle(w!("ScreenCraftTestCover"), 0x0000ff, 260, 100, 256, 244);
         let target = rectangle(w!("ScreenCraftTestGreen"), 0x00ff00, 32, 132, 192, 108);
         assert_ne!(SetTimer(Some(target), 1, 100, None), 0);
+        if std::env::var("SCREENCRAFT_WGC_AV").as_deref() == Ok("pulse") {
+            let id = target.0 as usize;
+            std::thread::spawn(move || av_pulse(id));
+        }
         println!("\nTEST_HWND {} {}", target.0 as usize, cover.0 as usize);
         let mut msg = MSG::default();
         while IsWindow(Some(target)).as_bool() && GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -119,6 +123,47 @@ fn wgc_fixture() {
         }
         let _ = DestroyWindow(cover);
     }
+}
+
+// The parent arms this only after recording has started. A tall rectangle
+// produces black side bars for the duration of a quiet, in-memory PCM tone.
+fn av_pulse(id: usize) {
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn PlaySoundW(sound: *const u8, module: usize, flags: u32) -> i32;
+    }
+    let mut command = String::new();
+    if std::io::stdin().read_line(&mut command).is_err() || command.trim() != "pulse" {
+        return;
+    }
+    let mut wav = b"RIFF".to_vec();
+    wav.extend(96036u32.to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(48000u32.to_le_bytes());
+    wav.extend(96000u32.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(96000u32.to_le_bytes());
+    for i in 0..48000 {
+        let level = i.min(47999 - i).min(240) as f32 / 240.;
+        let sample = 300. * level * (std::f32::consts::TAU * i as f32 / 60.).sin();
+        wav.extend((sample as i16).to_le_bytes());
+    }
+    let resize = |w, h| unsafe {
+        let hwnd = HWND(id as *mut _);
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        assert_eq!(pid, std::process::id());
+        SetWindowPos(hwnd, Some(HWND_BOTTOM), 32, 132, w, h, SWP_NOACTIVATE).unwrap();
+    };
+    resize(152, 190);
+    // SND_MEMORY | SND_NODEFAULT, synchronous, so wav outlives playback.
+    assert_ne!(unsafe { PlaySoundW(wav.as_ptr(), 0, 6) }, 0);
+    resize(192, 108);
 }
 
 struct Fixture(Child);
